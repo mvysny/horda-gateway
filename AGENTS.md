@@ -18,7 +18,7 @@ them and passes bytes to their ports, and does nothing else.
 
 | File | Owns | Loaded |
 |---|---|---|
-| `README.md` | the pitch, what a box needs, install, settings, removal | — |
+| `README.md` | the pitch, what a box needs, install, administering, trying by hand | — |
 | `AGENTS.md` (this) | promises, invariants, the map, conventions, commands | every turn |
 | `design/protocol.md` | what a Client may ask and what it hears; normative | lazy |
 | `design/decisions.md` | why this and not that — `D_` entries, FAQ-shaped | lazy |

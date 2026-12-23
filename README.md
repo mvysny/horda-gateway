@@ -42,13 +42,27 @@ a file of sshd's, and asks sshd whether that file holds. Then it prints two thin
 - the box's public key, for `~/.ssh/authorized_keys` of `LOGIN` in each VM;
 - the fingerprint of the box's sshd, to compare with the one that Horda shows.
 
-Run it again to install a newer Gateway, or to let in one more Client.
+## Administering the Gateway
 
-## Shut a Client out
+It is done in two files on the box, which only root can change: the list of Clients and the settings.
+They are read at each login and each request, so there is nothing to reload.
 
-Delete the line with its key from `/etc/ssh/horda_authorized_keys`, which has one line for each
-Client. sshd reads the file at each login, so there is nothing to reload. A Client that is connected
-stays so, until you end the connections:
+### Let in one more Client
+
+Put its public key into `/etc/ssh/horda_authorized_keys`, on a line of its own, and look at the list:
+
+```
+sudoedit /etc/ssh/horda_authorized_keys
+ssh-keygen -l -f /etc/ssh/horda_authorized_keys
+```
+
+The second command shows each Client's fingerprint and the comment after its key. A key that isn't in
+its list has a typo, and lets nobody in.
+
+### Shut a Client out
+
+Delete its line from the same file. A Client that is connected stays so, until you end the
+connections:
 
 ```
 sudoedit /etc/ssh/horda_authorized_keys
@@ -58,7 +72,21 @@ sudo pkill -u horda
 The second command ends the other Clients' connections too, but they can connect again at once. What
 a Client has started in a VM may go on there.
 
-## Settings
+### See what it did
+
+Starts, shutdowns and refusals are in the journal: `journalctl -t horda-gateway`.
+
+### Update it
+
+In a newer checkout, read what changes, then run the setup again with a `LOGIN` and a `KEY` that it
+has already. It leaves the settings and the other keys alone.
+
+```
+diff /usr/local/bin/horda-gateway horda-gateway
+sudo ./setup LOGIN 'KEY'
+```
+
+### Settings
 
 `/etc/horda-gateway.toml`, read at each request. A key that the Gateway doesn't know, or a file that
 is missing or broken, refuses every request.
@@ -75,7 +103,16 @@ allow_unclean_network = false
 login = "fedora"
 ```
 
-Starts, shutdowns and refusals are in the journal: `journalctl -t horda-gateway`.
+### Remove it
+
+```
+sudo rm /etc/ssh/sshd_config.d/10-horda-gateway.conf /etc/ssh/horda_authorized_keys
+sudo pkill -u horda; sudo userdel horda
+sudo systemctl reload sshd    # ssh on Ubuntu
+sudo rm -r /var/lib/horda /etc/horda-gateway.toml /usr/local/bin/horda-gateway
+```
+
+In this order: without sshd's file, a key still in the list would be nobody's login.
 
 ## Try it by hand
 
@@ -98,17 +135,6 @@ sftp -D 'tests/bin/client -q tower run web /usr/libexec/openssh/sftp-server'
 `tests/bin/client` alone shows all that it can do.
 
 What a Client may ask and what it hears is in [design/protocol.md](design/protocol.md).
-
-## Remove it
-
-```
-sudo rm /etc/ssh/sshd_config.d/10-horda-gateway.conf /etc/ssh/horda_authorized_keys
-sudo pkill -u horda; sudo userdel horda
-sudo systemctl reload sshd    # ssh on Ubuntu
-sudo rm -r /var/lib/horda /etc/horda-gateway.toml /usr/local/bin/horda-gateway
-```
-
-In this order: without sshd's file, a key still in the list would be nobody's login.
 
 ## License
 
