@@ -1,0 +1,93 @@
+# Architecture
+
+How the pieces compose: which processes and connections there are, how a request goes through them,
+and what stays on the box between two requests. **Normative: the code conforms.** Change this file
+first, then the code. Not here: what a Client sends and hears (`protocol.md`), why it is so
+(`decisions.md`), what ssh and libvirt do by themselves (`research.md`), and what one function does
+(its doc comment).
+
+---
+
+## Processes and connections
+
+```
+ the Client's computer          the box                                   the VM web
+ ---------------------          -------                                   ----------
+ ssh -M … report       --+  +-- horda-gateway: report -- virsh
+                         |  |
+ ssh … run <web> …     --+==+-- horda-gateway: run ---- ssh --+
+                         |  |                                 +== ssh -M == sshd --+-- the command
+ ssh … port <web> 8080 --+  +-- horda-gateway: port --- ssh --+                    +-- localhost:8080
+
+ == one ssh connection, with one login, that all requests share
+```
+
+- **There is no daemon.** sshd starts one Gateway for each request, which ends with it. Nothing of
+  the Gateway's runs while no Client asks, but for the connections to VMs that wait for the next
+  request.
+- **There are two ssh connections in a row,** the Client's to the box and the box's to the VM, each
+  with a key of its own. The Client's key never gets to a VM, nor the box's key to a Client.
+- **A request is one session of the Client's connection,** not a connection. ssh carries many
+  sessions at once, each with its own command, stdin, stdout and exit status, so a `report` that
+  never ends holds up nothing. `setup` lets a connection have 100. Whether a Client shares one is up
+  to the Client; the Gateway can't tell.
+- **Requests know nothing of each other.** Two Clients that watch a box are two Gateways that each
+  ask `virsh`. What they share is on the disk, below.
+
+## Flows
+
+**Each request:**
+
+1. sshd accepts a key from `/etc/ssh/horda_authorized_keys`, and starts the Gateway as `horda`
+   whatever the login asks for; that is in `SSH_ORIGINAL_COMMAND`.
+2. `main` empties the environment but for a few names, and `answer` matches the request with
+   `REQUEST` and reads the config.
+3. `report`, `power`, `run` or `port` does it. A `Refusal` from anywhere below becomes the error that
+   the Client reads, in one place.
+
+**A `report`:** `_report` reads `/proc` and asks `virsh` once, the Gateway prints it and sleeps two
+seconds, over and over. Once the Client has hung up, the next report can't be printed, which ends it.
+
+**A `run`:**
+
+1. `locate` asks `virsh` where the VM is and whether another could answer there, each time anew.
+2. `_hold` takes the first free place of the VM's. Its number says which connection to use: eight
+   places to each.
+3. `connect` uses that connection if it is up and goes to the same login and address. Else it makes
+   it, while the others that need it wait.
+4. The Gateway says OK, if there is no terminal, and `follow` starts an ssh on that connection, with
+   the Gateway's own stdin and stdout. From here on the bytes don't pass through Python.
+5. The Gateway waits for that ssh to end or for the Client to hang up, and leaves with its status.
+   The place is free again, however it left.
+
+**A `port`** is the same without a place, as it is no session for the VM's sshd: always the first
+connection, with `ssh -W`.
+
+## What stays on the box
+
+| Where | What | Who writes it |
+|---|---|---|
+| `/usr/local/bin/horda-gateway` | the Gateway | `setup` |
+| `/etc/ssh/sshd_config.d/10-horda-gateway.conf` | ties `horda` to the Gateway | `setup` |
+| `/etc/ssh/horda_authorized_keys` | the Clients' keys | `setup` and the admin |
+| `/etc/horda-gateway.toml` | the settings | `setup` once, then the admin |
+| `/var/lib/horda/id_ed25519` | the box's key for its VMs | `setup` |
+| `/var/lib/horda/masters/<uuid>.<n>` | the socket of a VM's connection `n` | ssh |
+| `/var/lib/horda/masters/<uuid>.<n>.lock` | held while connection `n` is checked or made; says where it goes and why it failed last | the Gateway |
+| `/var/lib/horda/masters/<uuid>.place<n>` | held by the `run` that has place `n` | the Gateway |
+
+A connection to a VM is an `ssh -M` in the background. It outlives the request that made it, and ends
+five minutes after the last one that used it, or takes no more requests once a Client hung up on a
+command there (`D_shared_connections`). All in `masters` may be deleted while no connection is
+up: the next request makes it anew.
+
+## Where to start reading
+
+`answer` in `horda-gateway`, near the end: each kind of request is one call from there. Then `run`,
+which passes through nearly everything else.
+
+## What is deliberately absent
+
+- **No daemon, and no port of its own** (`D_script_of_sshd`).
+- **No check of a VM's key** (`D_clean_network`).
+- **No binding for libvirt** (`D_virsh`).

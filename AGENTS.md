@@ -20,6 +20,7 @@ them and passes bytes to their ports, and does nothing else.
 |---|---|---|
 | `README.md` | the pitch, what a box needs, install, administering, trying by hand | — |
 | `AGENTS.md` (this) | promises, invariants, the map, conventions, commands | every turn |
+| `design/architecture.md` | the processes and connections, how a request goes through them, what stays on the box; normative | lazy |
 | `design/protocol.md` | what a Client may ask and what it hears; normative | lazy |
 | `design/decisions.md` | why this and not that — `D_` entries, FAQ-shaped | lazy |
 | `design/research.md` | what ssh, sshd, virsh and libvirt's filters actually do — `R_` entries, each claim with provenance | lazy |
