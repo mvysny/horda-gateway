@@ -2,12 +2,14 @@
 # Puts the Gateway on this box, or adds the key of one more Client to it. Run it with sudo, from the
 # folder that has horda-gateway:
 #
-#     sudo gateway/setup LOGIN 'KEY'
+#     sudo ./setup LOGIN 'KEY'
 #
 # LOGIN is the user that the Gateway logs in as in the VMs, and KEY the Client's public key, one line.
-# It makes the user `horda`, that sshd ties to the Gateway, the box's own key for its VMs, and
+# It makes the user `horda`, whom sshd ties to the Gateway, the box's own key for its VMs, and
 # /etc/horda-gateway.toml, which it leaves alone if it is there. It prints what to do next.
 set -eu
+LC_ALL=C
+export LC_ALL
 
 PROGRAM=/usr/local/bin/horda-gateway
 CONFIG=/etc/horda-gateway.toml
@@ -17,31 +19,46 @@ STATE=/var/lib/horda
 
 die() { echo "setup: $*" >&2; exit 1; }
 
-[ $# -eq 2 ] || die "usage: sudo gateway/setup LOGIN 'KEY'"
+[ $# -eq 2 ] || die "usage: sudo ./setup LOGIN 'KEY'"
 login=$1 key=$2
 from=$(dirname "$0")
 [ "$(id -u)" -eq 0 ] || die "needs root: run it with sudo"
-echo "$login" | grep -Eqx '[A-Za-z0-9_][A-Za-z0-9_.-]*' || die "'$login' is not a user's name"
+# Neither with grep, which looks at each line, nor with echo, which may make two lines of one.
+case $login in
+    ''|[!A-Za-z0-9_]*|*[!A-Za-z0-9_.-]*) die "'$login' is not a user's name" ;;
+esac
 [ "$(printf '%s\n' "$key" | wc -l)" -eq 1 ] || die "the key has to be one line"
 # No options before it: they would be the box's rules, set by whoever sent the key.
-echo "$key" | grep -Eq '^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+ [A-Za-z0-9+/=]+( |$)' || die "that is no public key"
-echo "$key" | ssh-keygen -l -f - >/dev/null || die "that is no public key"
+printf '%s\n' "$key" | grep -Eq '^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+ [A-Za-z0-9+/=]+( |$)' || die "that is no public key"
+printf '%s\n' "$key" | ssh-keygen -l -f - >/dev/null || die "that is no public key"
 for each in virsh ip python3 ssh sshd ssh-keygen; do
     command -v "$each" >/dev/null || die "this box has no $each"
 done
 python3 -c 'import tomllib' 2>/dev/null || die "the Gateway needs Python 3.11 or newer"
 getent group libvirt >/dev/null || die "this box has no group libvirt"
+home=$(getent passwd horda | cut -d: -f6)
+[ -z "$home" ] || [ "$home" = "$STATE" ] ||
+    die "this box has a user horda already, who isn't the Gateway's: their home is $home"
 # Tailscale's own ssh server answers in sshd's place on the Tailscale address, and neither the file
 # below nor the list of keys holds there.
 if command -v tailscale >/dev/null && tailscale debug prefs 2>/dev/null | grep -q '"RunSSH": *true'; then
     die "Tailscale's own ssh server is on, and lets horda past the Gateway: tailscale set --ssh=false"
 fi
 
+# Ubuntu starts sshd at the first connection, and without it neither the check below nor the reload
+# works.
+if systemctl -q is-active ssh.socket; then systemctl start ssh.service; fi
+sshd=
+for each in sshd ssh; do
+    if systemctl -q is-active "$each.service"; then sshd=$each.service; break; fi
+done
+[ -n "$sshd" ] || die "sshd doesn't run on this box: start it first"
+
 install -m 755 "$from/horda-gateway" "$PROGRAM"
 
 # sshd's file comes before the user, who so never exists without it.
 cat > "$SSHD" <<END
-# Written by Horda's gateway/setup. Whatever key logs in as horda, the Gateway is what runs.
+# Written by the setup of Horda's Gateway. Whatever key logs in as horda, the Gateway is what runs.
 Match User horda
   ForceCommand $PROGRAM
   AuthorizedKeysFile $KEYS
@@ -49,6 +66,9 @@ Match User horda
   DisableForwarding yes
   PermitUserRC no
   MaxSessions 100
+  # Ends what a Client left that is gone without a word, as a computer that was suspended.
+  ClientAliveInterval 15
+  ClientAliveCountMax 4
 END
 chmod 644 "$SSHD"
 undo() { rm -f "$SSHD"; die "$*"; }
@@ -63,7 +83,7 @@ done
 if echo "$effective" | grep -Eqi '^allow(users|groups) '; then
     echo "setup: sshd has AllowUsers or AllowGroups here: they have to let horda in" >&2
 fi
-systemctl reload sshd 2>/dev/null || systemctl reload ssh || die "sshd didn't reload"
+systemctl reload "$sshd" || die "sshd didn't reload"
 
 if ! getent passwd horda >/dev/null; then
     useradd --system --no-create-home --home-dir "$STATE" --shell /bin/sh horda
@@ -99,7 +119,9 @@ fi
 
 touch "$KEYS"
 chmod 644 "$KEYS"
-grep -Fqx "$key" "$KEYS" || echo "$key" >> "$KEYS"
+# After an editor that left the last line without an end, the key would become part of that line.
+if [ -n "$(tail -c 1 "$KEYS")" ]; then echo >> "$KEYS"; fi
+grep -Fqxe "$key" "$KEYS" || printf '%s\n' "$key" >> "$KEYS"
 if command -v restorecon >/dev/null; then restorecon -R "$PROGRAM" "$CONFIG" "$SSHD" "$KEYS" "$STATE"; fi
 
 echo "The Gateway is set up. Put this line into ~/.ssh/authorized_keys of $login in each VM:"

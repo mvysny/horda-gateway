@@ -19,6 +19,7 @@ the box lets through. Nothing here starts a shell on the box, and of a request o
 port number, each checked, get into a command there; the command of a `run` goes to the VM unread.
 """
 
+import contextlib
 import fcntl
 import ipaddress
 import json
@@ -48,6 +49,8 @@ SESSIONS = 8
 """How many `run`s share a connection to a VM, whose sshd takes 10 (MaxSessions)."""
 MOST_RUNS = 400
 """At once, in one VM."""
+LOGIN_SECONDS = 15
+"""How long a VM may take to let the Gateway in. ssh's own ConnectTimeout ends before the login."""
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 REQUEST = re.compile(
@@ -256,6 +259,7 @@ CLEAN_FILTER = "clean-traffic"
 @dataclass(frozen=True)
 class Place:
     name: str
+    login: str
     address: str
 
 
@@ -301,7 +305,7 @@ def locate(uuid: str, config: Config) -> Place:
         address = _seen(parts.get("addresses", ""))
         if address is None:
             raise Refusal("VM_UNREACHABLE", f"{name} has no network address yet")
-    return Place(name, address)
+    return Place(name, config.logins.get(name, config.login), address)
 
 
 def network(
@@ -419,26 +423,32 @@ def _xml(text: str) -> ElementTree.Element | None:
 
 
 def run(uuid: str, command: str, config: Config) -> int:
-    held, number = _place(uuid)
+    place = locate(uuid, config)
+    held, number = _hold(uuid)
     terminal = os.isatty(0)
-    ssh = connect(uuid, number // SESSIONS, config)
+    ssh = connect(uuid, number // SESSIONS, place)
     if not terminal:
         say({"ok": True})
     with held:
-        return follow([*ssh, "-t" if terminal else "-T", "--", "vm", command])
+        status, hung_up = follow([*ssh, "-t" if terminal else "-T", "--", "vm", command])
+        if hung_up:
+            # The command may go on in the VM, whose sshd counts it as a session of this connection
+            # until it ends. So the next request makes another one, and this one ends with its last.
+            _control(ssh, "stop")
+        return status
 
 
 def port(uuid: str, number: int, config: Config) -> int:
     if number > 65535:
         raise Refusal("BAD_REQUEST", f"{number} is no port")
     # A port is no session for the VM's sshd, so it takes no place.
-    ssh = connect(uuid, 0, config)
+    ssh = connect(uuid, 0, locate(uuid, config))
     say({"ok": True})
     # By its name, as an app may listen at ::1 alone: the VM's sshd tries each address that it has.
-    return follow([*ssh, "-W", f"localhost:{number}", "--", "vm"])
+    return follow([*ssh, "-W", f"localhost:{number}", "--", "vm"])[0]
 
 
-def _place(uuid: str) -> tuple[IO[str], int]:
+def _hold(uuid: str) -> tuple[IO[str], int]:
     """A place on a connection to the VM, ours until the file is closed, however this process
     ends."""
     for number in range(MOST_RUNS):
@@ -451,17 +461,15 @@ def _place(uuid: str) -> tuple[IO[str], int]:
     raise Refusal("TOO_MANY", f"{MOST_RUNS} commands run in the VM already")
 
 
-def connect(uuid: str, number: int, config: Config) -> list[str]:
+def connect(uuid: str, number: int, place: Place) -> list[str]:
     """Makes the connection to the VM that has this number unless it is up, and returns the ssh that
-    goes through it. The network is checked each time, also for a connection that is up: past the
-    VM's own limit of sessions, ssh connects once more by itself."""
-    place = locate(uuid, config)
-    login = config.logins.get(place.name, config.login)
+    goes through it. That one needs the place also if the connection is up: past the VM's own limit
+    of sessions, ssh connects once more by itself."""
     socket = f"{STATE}/masters/{uuid}.{number}"
     ssh = ["ssh", "-F", "none", "-S", socket, "-i", f"{STATE}/id_ed25519", "-e", "none"]
     options = [
         f"HostName={place.address}",
-        f"User={login}",
+        f"User={place.login}",
         "IdentitiesOnly=yes",
         "IdentityAgent=none",
         "BatchMode=yes",
@@ -474,18 +482,79 @@ def connect(uuid: str, number: int, config: Config) -> list[str]:
         "ServerAliveInterval=5",
     ]
     ssh += [word for option in options for word in ("-o", option)]
-    # The first request connects, and the others wait for it.
-    with open(f"{socket}.lock", "w") as lock, tempfile.TemporaryFile() as errors:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        none = subprocess.DEVNULL
-        check = [*ssh, "-O", "check", "vm"]
-        if subprocess.run(check, stdin=none, stdout=none, stderr=none).returncode:
-            # Its errors go into a file: it stays in the background, and would keep a pipe open.
-            master = [*ssh, "-M", "-f", "-N", "-o", "ControlPersist=300", "--", "vm"]
-            if subprocess.run(master, stdin=none, stdout=none, stderr=errors).returncode:
-                errors.seek(0)
-                raise _no_login(place.name, login, errors.read().decode(errors="replace").strip())
+    asked = time.monotonic()
+    # The first request connects, and the others wait for it. What the file says is of the one that
+    # had it last: where its connection goes, and why there is none.
+    with open(f"{socket}.lock", "a+") as lock:
+        _lock(lock)
+        lock.seek(0)
+        to, failed, code, message = _last(lock.read())
+        same = to == [place.login, place.address]
+        up = _control(ssh, "check")
+        if up and not same:
+            _control(ssh, "stop")
+        elif not up and same and asked < failed <= time.monotonic():
+            # It failed while this one waited. If each tried again, the last would wait for all.
+            raise Refusal(code, message)
+        if not up or not same:
+            refusal = _connect(ssh, socket, place)
+            lock.truncate(0)
+            failure = [time.monotonic(), refusal.code, refusal.message] if refusal else [0, "", ""]
+            json.dump([[place.login, place.address], *failure], lock)
+            if refusal:
+                raise refusal
     return [*ssh, "-o", "ControlMaster=no"]
+
+
+def _lock(file: IO[str]) -> None:
+    """Waits for the lock, but not for a Client that hung up."""
+    while True:
+        try:
+            return fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            _, hung_up = _wait(None, 0.02)
+            if hung_up:
+                raise BrokenPipeError from None
+
+
+def _last(text: str) -> tuple[list[str], float, str, str]:
+    try:
+        to, failed, code, message = json.loads(text)
+    except ValueError:  # none yet, or cut short
+        return [], 0, "", ""
+    return to, failed, code, message
+
+
+def _control(ssh: list[str], what: str) -> bool:
+    """Asks the connection that is up, and returns whether there is one."""
+    none = subprocess.DEVNULL
+    asked = [*ssh, "-O", what, "vm"]
+    return subprocess.run(asked, stdin=none, stdout=none, stderr=none).returncode == 0
+
+
+def _connect(ssh: list[str], socket: str, place: Place) -> Refusal | None:
+    """Makes the connection, which stays in the background, or says why there is none."""
+    # One left behind, as by a box that lost its power: ssh would connect and listen nowhere, so
+    # each request would make another, and none would ever end.
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(socket)
+    master = [*ssh, "-M", "-f", "-N", "-o", "ControlPersist=300", "--", "vm"]
+    none = subprocess.DEVNULL
+    # Its errors go into a file: it stays in the background, and would keep a pipe open.
+    with tempfile.TemporaryFile() as errors:
+        child = subprocess.Popen(master, stdin=none, stdout=none, stderr=errors)
+        ended, hung_up = _wait(child, LOGIN_SECONDS)
+        if not ended:
+            child.terminate()
+            child.wait()
+            if hung_up:
+                raise BrokenPipeError
+            why = f"it didn't let the Gateway in within {LOGIN_SECONDS} seconds"
+            return Refusal("VM_UNREACHABLE", f"{place.name} doesn't answer ssh: {why}")
+        if child.wait() == 0:
+            return None
+        errors.seek(0)
+        return _no_login(place.name, place.login, errors.read().decode(errors="replace").strip())
 
 
 def _no_login(vm: str, login: str, error: str) -> Refusal:
@@ -498,17 +567,29 @@ def _no_login(vm: str, login: str, error: str) -> Refusal:
     return Refusal("VM_UNREACHABLE", f"{vm} doesn't answer ssh: {error}")
 
 
-def follow(argv: list[str]) -> int:
-    """Runs the program with this one's own stdin and stdout, and returns its status. Ends it when
-    the Client hangs up, which a program that prints nothing wouldn't notice."""
+def follow(argv: list[str]) -> tuple[int, bool]:
+    """Runs the program with this one's own stdin and stdout, and returns its status and whether the
+    Client hung up before it ended. Then it is ended, as one that prints nothing wouldn't notice."""
     child = subprocess.Popen(argv)
-    ends = select.poll()
-    ends.register(os.pidfd_open(child.pid), select.POLLIN)
-    ends.register(1, 0)  # for no event but that nobody reads it any more
-    if all(end == 1 for end, _ in ends.poll()):
+    ended, _ = _wait(child)
+    if not ended:
         child.terminate()
     status = child.wait()
-    return status if status >= 0 else 128 - status
+    return status if status >= 0 else 128 - status, not ended
+
+
+def _wait(child: subprocess.Popen[bytes] | None, seconds: float | None = None) -> tuple[bool, bool]:
+    """Waits until the child ends, the Client hangs up or the time is over, and returns whether the
+    child has ended, and whether the Client hung up."""
+    ends = select.poll()
+    ends.register(1, 0)  # for no event but that nobody reads it any more
+    pidfd = None if child is None else os.pidfd_open(child.pid)
+    if pidfd is not None:
+        ends.register(pidfd, select.POLLIN)
+    ready = [fd for fd, _ in ends.poll(None if seconds is None else seconds * 1000)]
+    if pidfd is not None:
+        os.close(pidfd)
+    return pidfd in ready, 1 in ready
 
 
 # --- the request ----------------------------------------------------------------------------------
@@ -547,11 +628,18 @@ def main() -> int:
     os.environ.clear()
     os.environ.update(known | kept)
     try:
-        return answer(request)
+        return _answer_or_say_why(request)
     except BrokenPipeError:
         # The Client hung up. Python would say so once more as it closes stdout.
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
         return 1
+
+
+def _answer_or_say_why(request: str) -> int:
+    try:
+        return answer(request)
+    except BrokenPipeError:
+        raise
     except Refusal as e:
         refusal = e
     except Exception as e:

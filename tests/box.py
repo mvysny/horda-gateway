@@ -1,7 +1,7 @@
 """A box for tests, with the real Gateway on it: its VM is a real sshd on this computer, and only
 `virsh` and `ip` are stand-ins. `Box.listen` puts an sshd in front, which runs the Gateway whatever
 is asked for, as the box's own does. What sshd's file and `setup` do for the user `horda` takes
-root, and is tried on `bin/vms`' `gateway`."""
+root, and is tried on a real box: design/testing.md."""
 
 import getpass
 import json
@@ -100,11 +100,21 @@ class Box:
         shutil.copy(self.state / "id_ed25519.pub", self.folder / "authorized")
         self.sshds: list[subprocess.Popen[bytes]] = []
         port, self.log = self._sshd("vm", self.folder / "authorized")
-        ssh = self.bin / "ssh"
-        ssh.write_text(
-            f'#!/bin/sh\necho "$@" >> {self.bin}/ssh-asked\nexec /usr/bin/ssh -p {port} "$@"\n'
+        self._to_vm = (
+            f'#!/bin/sh\necho "$@" >> {self.bin}/ssh-asked\n%s\nexec /usr/bin/ssh -p {port} "$@"\n'
         )
+        self.logins_do("")
+
+    def logins_do(self, what: str) -> None:
+        """Each new connection to a VM does this first, in sh."""
+        ssh = self.bin / "ssh"
+        ssh.write_text(self._to_vm % f'case " $* " in *" -M "*) :; {what} ;; esac')
         ssh.chmod(0o755)
+
+    def logins(self) -> int:
+        """How many connections to a VM were tried."""
+        file = self.bin / "ssh-asked"
+        return file.read_text().count(" -M ") if file.exists() else 0
 
     def listen(self, authorized: Path) -> int:
         """Starts the box's own sshd, which lets the keys in this file in to the Gateway, and

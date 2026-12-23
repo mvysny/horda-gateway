@@ -1,12 +1,14 @@
 """The Gateway as sshd runs it: a program with the request in its environment. The VM is a real sshd
 on this computer; only `virsh` and `ip` are stand-ins, and `ssh` is told that sshd's port. What
-sshd's own file and `setup` do takes root, and is tried on `bin/vms`' `gateway`."""
+sshd's own file and `setup` do takes root, and is tried on a real box: design/testing.md."""
 
 import getpass
 import json
 import os
 import pty
+import signal
 import socket
+import subprocess
 import tempfile
 import threading
 import time
@@ -234,6 +236,77 @@ def test_a_silent_command_ends_when_the_client_hangs_up(box: Box) -> None:
     # Its place is free: the next one needs no other connection.
     assert box.ask(f"run {WEB} echo next")[2] == b"next\n"
     assert not (box.state / "masters" / f"{WEB}.place1").exists()
+
+
+def test_commands_that_go_on_do_not_fill_the_connection(box: Box) -> None:
+    """The VM's sshd counts a session until its command ends, and takes ten."""
+    for _ in range(2):
+        asked = [box.popen(f"run {WEB} echo up; exec sleep 30") for _ in range(6)]
+        for each in asked:
+            assert each.stdout is not None
+            assert [each.stdout.readline() for _ in range(2)] == [b'{"ok": true}\n', b"up\n"]
+            each.stdout.close()
+        for each in asked:
+            each.wait(timeout=10)
+    # ssh would say on stderr that the VM refused a session.
+    assert box.ask(f"run {WEB} echo next") == (0, {"ok": True}, b"next\n")
+
+
+def test_a_connection_that_was_killed_leaves_nothing_in_the_way(box: Box) -> None:
+    box.ask(f"run {WEB} true")
+    socket_ = box.state / "masters" / f"{WEB}.0"
+    check = ["/usr/bin/ssh", "-S", str(socket_), "-O", "check", "vm"]
+    said = subprocess.run(check, capture_output=True, text=True).stderr
+    os.kill(int(said.partition("pid=")[2].partition(")")[0]), signal.SIGKILL)
+    for _ in range(3):
+        assert box.ask(f"run {WEB} echo back") == (0, {"ok": True}, b"back\n")
+    assert box.logins() == 2
+
+
+def test_a_changed_login_counts_at_once(box: Box) -> None:
+    assert box.ask(f"run {WEB} true")[0] == 0
+    box.config.write_text('login = "nobody-here"\n')
+    assert box.refusal(f"run {WEB} id")[0] == "VM_REFUSED_LOGIN"
+    assert box.refusal(f"port {WEB} 22")[0] == "VM_REFUSED_LOGIN"
+
+
+def test_many_requests_to_a_vm_that_does_not_answer_wait_for_one(box: Box) -> None:
+    box.logins_do("sleep 4; echo No route to host >&2; exit 255")
+    asked = [box.popen(f"run {WEB} id") for _ in range(6)]
+    for each in asked:
+        output, _ = each.communicate(timeout=30)
+        assert json.loads(output)["error"] == "VM_UNREACHABLE"
+    assert box.logins() == 1
+    # One that comes later tries anew.
+    box.logins_do("")
+    assert box.ask(f"run {WEB} true")[0] == 0
+
+
+def test_nobody_waits_for_a_vm_whose_client_hung_up(box: Box) -> None:
+    box.logins_do("exec sleep 60")
+    first = box.popen(f"run {WEB} id")
+    while not box.logins():
+        time.sleep(0.05)
+    second = box.popen(f"port {WEB} 22")
+    time.sleep(1)
+    for asked in (second, first):
+        assert asked.poll() is None and asked.stdout is not None and asked.stderr is not None
+        asked.stdout.close()
+        asked.wait(timeout=5)
+        assert asked.stderr.read() == b""
+
+
+def test_a_vm_that_never_finishes_a_login(box: Box) -> None:
+    program = box.program.read_text()
+    box.program.write_text(program.replace("LOGIN_SECONDS = 15", "LOGIN_SECONDS = 1"))
+    box.logins_do("exec sleep 60")
+    code, message = box.refusal(f"run {WEB} id")
+    assert code == "VM_UNREACHABLE" and "didn't let the Gateway in within 1 seconds" in message
+
+
+def test_a_vm_that_there_is_not_leaves_no_file(box: Box) -> None:
+    assert box.refusal(f"run {NOBODY} id")[0] == "NO_SUCH_VM"
+    assert list((box.state / "masters").iterdir()) == []
 
 
 def test_files_reaches_the_vms_sftp_server(box: Box) -> None:
