@@ -1,4 +1,4 @@
-"""bin/client against the real Gateway, behind an sshd that stands for the box's own."""
+"""tests/bin/client against the real Gateway, behind an sshd that stands for the box's own."""
 
 import getpass
 import json
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from box import NOBODY, PHONE, WEB, Box
 
-CLIENT = Path(__file__).parent.parent / "bin" / "client"
+CLIENT = Path(__file__).parent / "bin" / "client"
 
 
 class Client:
@@ -208,4 +208,4 @@ def test_up_lends_its_connection(client: Client) -> None:
 @pytest.mark.parametrize("words", [[], ["-x", "tower", "report"], ["up", "-q", "tower"], ["tower"]])
 def test_a_wrong_call_shows_the_help(client: Client, words: list[str]) -> None:
     done = subprocess.run([CLIENT, *words], env=client.environment, capture_output=True, text=True)
-    assert done.returncode == 2 and "bin/client up [OPTION...] BOX" in done.stdout
+    assert done.returncode == 2 and "tests/bin/client up [OPTION...] BOX" in done.stdout

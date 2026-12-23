@@ -9,16 +9,16 @@ heading.
 ## What the gate covers
 
 The tests run the real script against a real sshd on this computer, which stands for the VM.
-`virsh` and `ip` are stand-ins. `bin/client` asks through a second sshd, which stands for the box's
-own. So the gate has nothing of `setup`, sshd's file for `horda`, SELinux,
-libvirt's words and filters, or a neighbour that turns hostile: those take root and a box.
+`virsh` and `ip` are stand-ins. `tests/bin/client` asks through a second sshd, which stands for the
+box's own. So the gate has nothing of `setup`, sshd's file for `horda`, SELinux, libvirt's words and
+filters, or a neighbour that turns hostile: those take root and a box.
 
 ## A box to break
 
 Never a computer of anybody's: the setup makes a user that is as good as root. Horda's checkout has
 `bin/vms`, whose `gateway` is a Fedora with SELinux, libvirt and two filtered VMs inside, and whose
 `ubuntu` is enough for the setup with a stand-in for `virsh`. Copy `horda-gateway` and `setup` there,
-run the setup with `bin/client key`'s line, and put the key that it prints into the VMs.
+run the setup with `tests/bin/client key`'s line, and put the key that it prints into the VMs.
 
 ## What to try there after a change
 

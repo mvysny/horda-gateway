@@ -1,19 +1,19 @@
 #!/bin/bash
 # Everything that must be green: tests, types, scripts, lint, docs.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 python3 -m pytest -q
 python3 -m mypy
 if command -v shellcheck >/dev/null; then
-    shellcheck setup bin/check bin/client
+    shellcheck setup tests/bin/check tests/bin/client
 else
-    echo "bin/check: no shellcheck here, CI runs it" >&2
+    echo "tests/bin/check: no shellcheck here, CI runs it" >&2
 fi
 if command -v ruff >/dev/null; then
     ruff check . horda-gateway
     ruff format --check . horda-gateway
 else
     # Ubuntu packages no ruff.
-    echo "bin/check: no ruff here, so no lint and no format check; CI's Fedora job runs them" >&2
+    echo "tests/bin/check: no ruff here, so no lint and no format check; CI's Fedora job runs them" >&2
 fi
 design/verify_design_tripwires.sh

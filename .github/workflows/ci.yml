@@ -27,7 +27,7 @@ jobs:
     - name: Trust the checkout, which belongs to another user than the container's
       run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-    - run: bin/check
+    - run: tests/bin/check
 
   check-ubuntu:
     runs-on: ubuntu-latest
@@ -51,4 +51,4 @@ jobs:
     - name: Trust the checkout, which belongs to another user than the container's
       run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-    - run: bin/check
+    - run: tests/bin/check

@@ -2,20 +2,22 @@
 # A Client for trying the Gateway by hand, without Horda. It shares nothing with it, so what it can
 # do is what the protocol lets any Client do.
 #
-#   bin/client key                     prints its public key, for the setup; makes it the first time
-#   bin/client [OPTION...] BOX REQUEST asks once, on a connection of its own:
-#                                          bin/client tower report
-#                                          bin/client tower start web
-#                                          bin/client tower run web 'echo hello'
-#   bin/client up [OPTION...] BOX      brings the reports; until it ends, all that is asked of that
-#                                      box meanwhile goes through its connection, as Horda does it
+#   tests/bin/client key                       prints its public key, for the setup; makes it the
+#                                              first time
+#   tests/bin/client [OPTION...] BOX REQUEST   asks once, on a connection of its own:
+#                                                  tests/bin/client tower report
+#                                                  tests/bin/client tower start web
+#                                                  tests/bin/client tower run web 'echo hello'
+#   tests/bin/client up [OPTION...] BOX        brings the reports; until it ends, all that is asked
+#                                              of that box meanwhile goes through its connection, as
+#                                              Horda does it
 #
 #   -p PORT    the port of the box's sshd, 22 when left out
 #   -l LOGIN   the user to ask for, `horda` when left out
 #   -q         for a `run` or a `port` in the place of a program: only the VM's bytes on stdout, the
 #              Gateway's own line checked and left out, its error on stderr, and never a terminal:
-#                  ssh -o ProxyCommand='bin/client -q tower port web 22' web
-#                  sftp -D 'bin/client -q tower run web /usr/libexec/openssh/sftp-server'
+#                  ssh -o ProxyCommand='tests/bin/client -q tower port web 22' web
+#                  sftp -D 'tests/bin/client -q tower run web /usr/libexec/openssh/sftp-server'
 #
 # A VM is a name or a UUID; the Gateway takes only UUIDs, so a name is looked up in a report first. A
 # request that is one argument, such as 'start web', goes to the box as it is. At a terminal, a `run`

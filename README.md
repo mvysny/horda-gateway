@@ -12,7 +12,7 @@ the Client ──ssh as horda, the Client's key──> sshd on the box
                                                      └─ ssh to the VM, the box's key: run, port
 ```
 
-A *Client* is whatever asks: Horda, or `bin/client` for trying things by hand.
+A *Client* is whatever asks: Horda, or `tests/bin/client` for trying things by hand.
 
 **`horda` is in the group `libvirt`, which is as good as root.** So `horda-gateway` is the wall
 between a Client and your box. It is one file of Python on the standard library alone: read it, and
@@ -79,22 +79,23 @@ Starts, shutdowns and refusals are in the journal: `journalctl -t horda-gateway`
 
 ## Try it by hand
 
-`bin/client` asks a box as Horda does, with a key and a list of boxes' keys of its own:
+`tests/bin/client` asks a box as Horda does, with a key and a list of boxes' keys of its own. It
+is for testing, runs in a checkout on any computer that reaches the box, and isn't installed anywhere:
 
 ```
-bin/client key                             # for the setup
-bin/client tower report
-bin/client tower run web 'echo hello'
+tests/bin/client key                             # for the setup
+tests/bin/client tower report
+tests/bin/client tower run web 'echo hello'
 ```
 
 With `-q` it stands in for ssh, so that other programs reach a VM through the box:
 
 ```
-ssh -o ProxyCommand='bin/client -q tower port web 22' web
-sftp -D 'bin/client -q tower run web /usr/libexec/openssh/sftp-server'
+ssh -o ProxyCommand='tests/bin/client -q tower port web 22' web
+sftp -D 'tests/bin/client -q tower run web /usr/libexec/openssh/sftp-server'
 ```
 
-`bin/client` alone shows all that it can do.
+`tests/bin/client` alone shows all that it can do.
 
 What a Client may ask and what it hears is in [design/protocol.md](design/protocol.md).
 

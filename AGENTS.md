@@ -43,12 +43,12 @@ Every fact lives in exactly one of these; the others link to it.
 
 - `horda-gateway` — the Gateway.
 - `setup` — puts it on a box, as root: the user, sshd's file, the keys, the config.
-- `bin/client` — a Client for trying it by hand.
+- `tests/bin/client` — a Client for trying it by hand.
 - `tests/` — pytest: a real sshd as the VM, stand-ins for `virsh` and `ip`. Horda's own tests import `box.py` from here, so its names are an interface.
 
 ## Conventions
 
-- **Python 3.11+ on the standard library alone,** `mypy --strict`, type hints everywhere; `setup` and `bin/client` are POSIX `sh`, as Ubuntu's is dash.
+- **Python 3.11+ on the standard library alone,** `mypy --strict`, type hints everywhere; `setup` and `tests/bin/client` are POSIX `sh`, as Ubuntu's is dash.
 - **A change of what a Client sends or hears changes `design/protocol.md` first,** and `VERSION` if an older Client couldn't go on.
 - **Anything that a review or a box finds gets a test that was seen to fail,** or, where it takes root, a line in `design/testing.md`.
 - **Settings and messages are for the box's admin and the user:** plain words that name the VM.
@@ -57,7 +57,7 @@ Every fact lives in exactly one of these; the others link to it.
 
 ## Commands
 
-- `bin/check` — the gate: pytest, mypy, shellcheck, ruff, the doc tripwires; Ubuntu has no ruff. CI runs it on Fedora and Ubuntu (`.github/workflows/ci.yml`).
+- `tests/bin/check` — the gate: pytest, mypy, shellcheck, ruff, the doc tripwires; Ubuntu has no ruff. CI runs it on Fedora and Ubuntu (`.github/workflows/ci.yml`).
 - `python3 -m pytest -k hung_up` — only the tests whose name matches.
 - `sudo ./setup LOGIN 'KEY'` — on a throwaway box only, never on a computer of anybody's (`design/testing.md`).
 - `ruff format . horda-gateway` — format the code.
