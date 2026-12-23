@@ -11,7 +11,7 @@ A Client logs in to the box's sshd as `horda`, and ssh's command is the request:
 
 | Request | On stdout |
 |---|---|
-| `report` | a report every two seconds, until the Client hangs up |
+| `report` | a stream: one report at once, then another every two seconds or so, until the Client hangs up; the Client asks only once |
 | `start <uuid>` | one object; a VM that runs already is no error |
 | `shutdown <uuid>` | one object, once the VM is asked, not once it is off; one that is off is no error |
 | `run <uuid> <command>` | one object, then what the command prints |
