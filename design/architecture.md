@@ -19,27 +19,30 @@ first, then the code. Not here: what a Client sends and hears (`protocol.md`), w
                          |  |                                 +== ssh -M == sshd --+-- the command
  ssh … port <web> 8080 --+  +-- horda-gateway: port --- ssh --+                    +-- localhost:8080
 
- == one ssh connection, with one login, that all requests share
+ == one ssh connection, with one login, that requests share: to a VM, up to eight `run`s each
 ```
 
 - **There is no daemon.** sshd starts one Gateway for each request, which ends with it. Nothing of
   the Gateway's runs while no Client asks, but for the connections to VMs that wait for the next
   request.
 - **There are two ssh connections in a row,** the Client's to the box and the box's to the VM, each
-  with a key of its own. The Client's key never gets to a VM, nor the box's key to a Client.
+  with a key of its own. Neither private key leaves its computer, and a VM never sees the Client's.
 - **A request is one session of the Client's connection,** not a connection. ssh carries many
   sessions at once, each with its own command, stdin, stdout and exit status, so a `report` that
   never ends holds up nothing. `setup` lets a connection have 100. Whether a Client shares one is up
-  to the Client; the Gateway can't tell.
+  to the Client; the Gateway doesn't look.
 - **Requests know nothing of each other.** Two Clients that watch a box are two Gateways that each
   ask `virsh`. What they share is on the disk, below.
 
 ## Flows
 
+**A login:** sshd accepts a key from `/etc/ssh/horda_authorized_keys`, once for a connection. So a
+Client whose key is taken out can go on asking until its connection ends.
+
 **Each request:**
 
-1. sshd accepts a key from `/etc/ssh/horda_authorized_keys`, and starts the Gateway as `horda`
-   whatever the login asks for; that is in `SSH_ORIGINAL_COMMAND`.
+1. sshd starts the Gateway as `horda`, whatever the session asks for; that is in
+   `SSH_ORIGINAL_COMMAND`.
 2. `main` empties the environment but for a few names, and `answer` matches the request with
    `REQUEST` and reads the config.
 3. `report`, `power`, `run` or `port` does it. A `Refusal` from anywhere below becomes the error that
@@ -50,7 +53,8 @@ seconds, over and over. Once the Client has hung up, the next report can't be pr
 
 **A `run`:**
 
-1. `locate` asks `virsh` where the VM is and whether another could answer there, each time anew.
+1. `locate` finds out where the VM is and whether another could answer there, each time anew: `virsh`
+   has the addresses and the filters, and `ip` the ports of the VM's bridge.
 2. `_hold` takes the first free place of the VM's. Its number says which connection to use: eight
    places to each.
 3. `connect` uses that connection if it is up and goes to the same login and address. Else it makes
@@ -77,8 +81,9 @@ connection, with `ssh -W`.
 | `/var/lib/horda/masters/<uuid>.place<n>` | held by the `run` that has place `n` | the Gateway |
 
 A connection to a VM is an `ssh -M` in the background. It outlives the request that made it, and ends
-five minutes after the last one that used it, or takes no more requests once a Client hung up on a
-command there (`D_shared_connections`). All in `masters` may be deleted while no connection is
+five minutes after the last one that used it. It takes no more requests, and ends with those it has,
+once a Client hung up on a command there, or once the VM's login or address is another
+(`D_shared_connections`). All in `masters` may be deleted while no connection is
 up: the next request makes it anew.
 
 ## Where to start reading
