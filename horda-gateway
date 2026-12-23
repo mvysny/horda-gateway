@@ -134,8 +134,11 @@ def virsh(*commands: str) -> subprocess.CompletedProcess[str]:
             errors="replace",
             timeout=30,
         )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise Refusal("LIBVIRT_ERROR", f"virsh doesn't answer: {e}") from None
+    except subprocess.TimeoutExpired as e:
+        why = f"virsh doesn't answer within {e.timeout} seconds"
+        raise Refusal("LIBVIRT_ERROR", why) from None
+    except OSError as e:
+        raise Refusal("LIBVIRT_ERROR", f"virsh doesn't start: {e}") from None
 
 
 def _marked(name: str) -> str:

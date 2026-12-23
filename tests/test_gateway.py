@@ -121,6 +121,21 @@ def test_a_report_says_what_is_wrong_with_libvirt(box: Box) -> None:
     assert said["memory_total"] > 0
 
 
+def test_a_virsh_that_hangs(box: Box) -> None:
+    program = box.program.read_text()
+    assert program.count("timeout=30") == 1
+    box.program.write_text(program.replace("timeout=30", "timeout=1"))
+    asked = box.popen("report")
+    assert asked.stdout is not None
+    assert json.loads(asked.stdout.readline())["version"] == 1
+    (box.bin / "virsh").write_text("#!/bin/sh\nexec sleep 60\n")
+    said = ("LIBVIRT_ERROR", "virsh doesn't answer within 1 seconds")
+    assert box.refusal(f"start {WEB}") == said
+    # A report ends with the error, after those that went well.
+    last = json.loads(asked.communicate(timeout=20)[0].splitlines()[-1])
+    assert (asked.returncode, last["error"], last["message"]) == (1, *said)
+
+
 def test_a_vm_is_started_and_shut_down_once(box: Box) -> None:
     for action, once in (("shutdown", f"shutdown {WEB}"), ("start", f"start {WEB}")):
         for _ in range(2):
