@@ -2,12 +2,18 @@
 of it runs as the user who runs the tests, whose own ~/.ssh stays out of it: the VM's sshd gives a
 home of the test's, and the user's ssh a key of the test's."""
 
+import contextlib
 import getpass
 import os
 import re
 import shutil
+import signal
 import subprocess
+import sys
+import time
 from collections.abc import Iterator
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
 import pytest
@@ -46,12 +52,21 @@ class Admin:
         text = SCRIPT.read_text()
         assert text.count('"/usr/local/bin/horda-gateway"') == 1
         text = text.replace("/usr/local/bin/horda-gateway", str(box.folder / "horda-gateway"))
+        assert text.count("\nRUN_SECONDS = 120\n") == 1
+        text = text.replace("RUN_SECONDS = 120", "RUN_SECONDS = 10")
         self.script.write_text(text)
         self.script.chmod(0o755)
 
     def _program(self, name: str, does: str) -> None:
         (self.box.bin / name).write_text(f"#!/bin/sh\n{does}\n")
         (self.box.bin / name).chmod(0o755)
+
+    def lets_in_to(self, does: str) -> None:
+        """The box's key gets in, and what runs then is this, in sh, whatever is asked for."""
+        login = self.box.folder / "login"
+        login.write_text(does)
+        key = (self.box.state / "id_ed25519.pub").read_text()
+        self.list.write_text(f'{self.before}\ncommand="exec sh {login}" {key}')
 
     def run(self, *options: str, status: int = 0, **more: str) -> dict[str, str]:
         """What it says at the end, by the VM's name."""
@@ -141,6 +156,96 @@ def test_a_vm_that_takes_passwords_is_named(box: Box) -> None:
     warning = "ok; warning: its sshd takes passwords too"
     assert admin.run()["web"] == f"key added, {warning}"
     assert admin.run("--check")["web"] == warning
+
+
+def test_no_other_key_goes_with_the_box_s(admin: Admin) -> None:
+    # Both make the list a binary file for grep, the first one only where the locale is UTF-8.
+    others = f"{admin.before}\n".encode() + b"# Jos\xe9\n# a\0b\n# last\n"
+    admin.list.write_bytes(others)
+    admin.run()
+    assert admin.list.read_bytes() != others
+    assert admin.run("--remove")["web"] == "key removed"
+    assert admin.list.read_bytes() == others
+
+
+def test_a_list_that_would_lose_other_keys_stays_as_it_was(tmp_path: Path) -> None:
+    script = SourceFileLoader("authorize_vms", str(SCRIPT))
+    spec = spec_from_loader("authorize_vms", script)
+    assert spec is not None
+    module = module_from_spec(spec)
+    sys.modules["authorize_vms"] = module
+    script.exec_module(module)
+    # A grep that leaves out one line too many.
+    grep = tmp_path / "grep"
+    grep.write_text(
+        '#!/bin/sh\n[ "$1" = -av ] || exec /usr/bin/grep "$@"\n/usr/bin/grep "$@" | sed 1d\n'
+    )
+    grep.chmod(0o755)
+    (tmp_path / ".ssh").mkdir()
+    keys = tmp_path / ".ssh" / "authorized_keys"
+    keys.write_text("mine\nother\nthe BLOB box\n")
+    done = subprocess.run(
+        ["sh", "-s"],
+        input=f"set -eu\nblob=BLOB\n{module.REMOVE}",
+        cwd=tmp_path,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode, done.stdout) == (1, "")
+    assert "the list is as it was" in done.stderr
+    assert keys.read_text() == "mine\nother\nthe BLOB box\n"
+    assert os.listdir(keys.parent) == ["authorized_keys"]
+
+
+def test_a_vm_that_stalls_when_asked_about_passwords_does_not_hold_up_the_rest(
+    admin: Admin,
+) -> None:
+    admin.run()
+    installed = admin.box.folder / "horda-gateway"
+    text = installed.read_text()
+    assert text.count("\nLOGIN_SECONDS = 15\n") == 1
+    installed.write_text(text.replace("LOGIN_SECONDS = 15", "LOGIN_SECONDS = 5"))
+    ssh = admin.box.bin / "ssh"
+    stalls = '#!/bin/sh\ncase " $* " in *" -v "*) exec sleep 30 ;; esac\n'
+    ssh.write_text(ssh.read_text().replace("#!/bin/sh\n", stalls))
+    started = time.monotonic()
+    said = admin.run("--check")
+    assert said == {"web": "ok; can't tell whether its sshd takes passwords too", "phone": OFF}
+    assert time.monotonic() - started < 25
+
+
+def test_a_connection_that_is_stuck_does_not_hold_it_up(admin: Admin) -> None:
+    admin.run()
+    assert admin.box.ask(f"run {WEB} true")[0] == 0
+    socket = admin.box.state / "masters" / f"{WEB}.0"
+    check = ["/usr/bin/ssh", "-F", "none", "-S", str(socket), "-O", "check", "vm"]
+    said = subprocess.run(check, capture_output=True, text=True).stderr
+    master = int(re.findall(r"pid=(\d+)", said)[0])
+    os.kill(master, signal.SIGSTOP)
+    try:
+        assert admin.run("--check")["web"] == "ok"
+    finally:
+        os.kill(master, signal.SIGKILL)
+
+
+def test_a_login_that_never_ends_leaves_no_ssh_behind(admin: Admin) -> None:
+    admin.lets_in_to("exec sleep 30")
+    why = "the Gateway doesn't say whether it gets in"
+    assert admin.run("--check", status=1)["web"] == why
+    asked = f"{admin.box.state}/masters/{WEB}.0"
+    left = []
+    for process in Path("/proc").glob("[0-9]*/cmdline"):
+        with contextlib.suppress(OSError):  # it has ended
+            words = process.read_text(errors="replace").split("\0")
+            left += [words] if asked in words and "true" in words else []
+    assert left == []
+
+
+def test_a_vm_can_not_pass_its_words_off_as_the_line_of_another(admin: Admin) -> None:
+    admin.lets_in_to("printf '\\033[2K\\rweb  ok\\nphone  ok\\n' >&2; exit 1")
+    why = f"{getpass.getuser()} can run no command there: ?[2K web ok phone ok"
+    assert admin.run("--check", status=1) == {"web": why, "phone": OFF}
 
 
 def test_what_it_does_not_start_with(admin: Admin) -> None:

@@ -33,6 +33,9 @@ from typing import Any, NoReturn
 
 PROGRAM = "/usr/local/bin/horda-gateway"
 
+RUN_SECONDS = 120
+"""How long the Gateway may take to get into a VM and run `true` there."""
+
 
 @dataclass
 class VM:
@@ -45,8 +48,8 @@ class VM:
     message: str = ""
     login: str = ""
     address: str = ""
-    passwords: bool = False
-    """Whether its sshd takes passwords too. Known only where the Gateway gets in."""
+    passwords: bool | None = None
+    """Whether its sshd takes passwords too. `None` where the Gateway can't tell or get in."""
 
 
 # --- as horda -------------------------------------------------------------------------------------
@@ -90,23 +93,27 @@ def _look_at(gateway: Any, config: Any, found: dict[str, str]) -> VM:
         place = gateway.locate(vm.uuid, config)
         vm.login, vm.address = place.login, place.address
         _stop_connections(gateway, vm.uuid)
-        asked = subprocess.run(
+        # Not `subprocess.run`, which kills it when the time is over, and so leaves its ssh behind.
+        # The end of this block hangs up, as a Client does, and waits for the Gateway to clean up.
+        with subprocess.Popen(
             [PROGRAM],
             env={**os.environ, "SSH_ORIGINAL_COMMAND": f"run {vm.uuid} true"},
             stdin=subprocess.DEVNULL,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             errors="replace",
-            timeout=120,
-        )
-        said = json.loads(asked.stdout.partition("\n")[0])
+        ) as asked:
+            output, errors = asked.communicate(timeout=RUN_SECONDS)
+        said = json.loads(output.partition("\n")[0])
         if "error" in said:
             vm.code, vm.message = said["error"], said["message"]
         elif asked.returncode:
-            why = asked.stderr.strip() or f"`true` ends with a status of {asked.returncode}"
+            why = errors.strip() or f"`true` ends with a status of {asked.returncode}"
             vm.code, vm.message = "NO_COMMANDS", f"{vm.login} can run no command there: {why}"
         else:
-            vm.passwords = _takes_passwords(gateway.connect(vm.uuid, 0, place))
+            ssh = gateway.connect(vm.uuid, 0, place)
+            vm.passwords = _takes_passwords(ssh, gateway.LOGIN_SECONDS)
     except gateway.Refusal as e:
         vm.code, vm.message = e.code, e.message
     except (ValueError, subprocess.TimeoutExpired):
@@ -120,21 +127,32 @@ def _stop_connections(gateway: Any, uuid: str) -> None:
     for path in Path(gateway.STATE, "masters").glob(f"{uuid}.*"):
         if path.is_socket():
             # As the Gateway does it: where the connection is stuck, ssh would log in by itself.
-            stop = ["ssh", "-F", "none", "-S", str(path), "-o", "ProxyCommand=false", "-O", "stop"]
-            subprocess.run([*stop, "vm"], stdin=subprocess.DEVNULL, capture_output=True)
+            # And without the timeout it would wait for ever.
+            stop = ["ssh", "-F", "none", "-S", str(path), "-o", "ProxyCommand=false"]
+            stop += ["-o", "ConnectTimeout=5", "-O", "stop", "vm"]
+            subprocess.run(stop, stdin=subprocess.DEVNULL, capture_output=True)
 
 
-def _takes_passwords(ssh: list[str]) -> bool:
+def _takes_passwords(ssh: list[str], seconds: float) -> bool | None:
     """Logs in once more, where ssh tells with -v what else sshd would take. To ask without a login
-    would count as a refused one, and sshd shuts out an address after two of them."""
+    would count as a refused one, and sshd shuts out an address after two of them. `None` where the
+    login doesn't end in that time, for which ssh has no limit of its own, or doesn't tell."""
     asked = [*ssh, "-S", "none", "-v", "-T", "--", "vm", "true"]
-    done = subprocess.run(
-        asked, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace"
-    )
+    try:
+        done = subprocess.run(
+            asked,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=seconds,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     methods = re.search(r"Authentications that can continue: (\S+)", done.stderr)
-    return methods is not None and bool(
-        {"password", "keyboard-interactive"} & set(methods[1].split(","))
-    )
+    if methods is None:
+        return None
+    return bool({"password", "keyboard-interactive"} & set(methods[1].split(",")))
 
 
 # --- as the user ----------------------------------------------------------------------------------
@@ -155,13 +173,21 @@ echo added
 """
 
 REMOVE = """
+# Else a byte that isn't UTF-8, as in a comment, makes the list a binary file for grep, which then
+# leaves lines out and says nothing by its status; for a NUL it also takes the -a.
+export LC_ALL=C
 list=$(readlink -f .ssh/authorized_keys) || list=
 if [ ! -e "$list" ] || ! grep -q "$blob" "$list"; then echo absent; exit; fi
 # Next to the list and then in its place, so that a full disk doesn't cost the other keys.
 rest=$(mktemp "$list.XXXXXX")
 trap 'rm -f "$rest"' EXIT
 cp -p "$list" "$rest"
-grep -v "$blob" "$list" > "$rest" || [ $? -eq 1 ]
+grep -av "$blob" "$list" > "$rest" || [ $? -eq 1 ]
+ours=$(grep -ac "$blob" "$list")
+if [ $(($(grep -ac '' "$rest") + ours)) -ne "$(grep -ac '' "$list")" ]; then
+    echo "other keys would have gone with the box's, so the list is as it was" >&2
+    exit 1
+fi
 mv -f "$rest" "$list"
 if command -v restorecon >/dev/null; then restorecon -R .ssh || :; fi
 echo removed
@@ -237,6 +263,8 @@ def ask(only: list[str]) -> tuple[str, str, list[VM]]:
 
 def verdict(vm: VM) -> str:
     if vm.code == "OK":
+        if vm.passwords is None:
+            return "ok; can't tell whether its sshd takes passwords too"
         return "ok" + ("; warning: its sshd takes passwords too" if vm.passwords else "")
     if vm.code == "OFF":
         return "doesn't run, skipped"
@@ -290,6 +318,13 @@ def remove(vms: list[VM], key: str) -> dict[str, tuple[bool, str]]:
     return results
 
 
+def plain(text: str) -> str:
+    """The text on one line and without what a terminal acts on, as there may be words of a VM's in
+    it, which could pass for the line of another VM."""
+    line = " ".join(text.split())
+    return "".join(c if c.isprintable() else "?" for c in line)[:500]
+
+
 def say(what: str) -> None:
     print(f"* {what}", flush=True)
 
@@ -326,7 +361,7 @@ def main() -> int:
     print()
     width = max(map(len, results), default=0)
     for name, (_, what) in sorted(results.items()):
-        print(f"{name:{width}}  {what}")
+        print(f"{name:{width}}  {plain(what)}")
     if problem:
         print(f"authorize-vms: libvirt has a problem: {problem}", file=sys.stderr)
     elif not vms:
