@@ -9,7 +9,8 @@ heading.
 ## What the gate covers
 
 The tests run the real script against a real sshd on this computer, which stands for the VM.
-`virsh` and `ip` are stand-ins. So the gate has nothing of `setup`, sshd's file for `horda`, SELinux,
+`virsh` and `ip` are stand-ins. `bin/client` asks through a second sshd, which stands for the box's
+own. So the gate has nothing of `setup`, sshd's file for `horda`, SELinux,
 libvirt's words and filters, or a neighbour that turns hostile: those take root and a box.
 
 ## A box to break

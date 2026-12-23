@@ -3,15 +3,24 @@
 # do is what the protocol lets any Client do.
 #
 #   bin/client key                     prints its public key, for the setup; makes it the first time
-#   bin/client [-p PORT] BOX REQUEST   asks once, on a connection of its own:
+#   bin/client [OPTION...] BOX REQUEST asks once, on a connection of its own:
 #                                          bin/client tower report
-#                                          bin/client tower run <uuid> 'echo hello'
-#   bin/client up [-p PORT] BOX        brings the reports; until it ends, all that is asked of that
+#                                          bin/client tower start web
+#                                          bin/client tower run web 'echo hello'
+#   bin/client up [OPTION...] BOX      brings the reports; until it ends, all that is asked of that
 #                                      box meanwhile goes through its connection, as Horda does it
 #
-# At a terminal, a `run` has it there. BOX is a host, asked for as `horda`. The first key that a box
-# answers with is kept, and another one refused. Key and boxes are in
-# ${XDG_STATE_HOME:-~/.local/state}/horda-gateway-client.
+#   -p PORT    the port of the box's sshd, 22 when left out
+#   -l LOGIN   the user to ask for, `horda` when left out
+#   -q         for a `run` or a `port` in the place of a program: only the VM's bytes on stdout, the
+#              Gateway's own line checked and left out, its error on stderr, and never a terminal:
+#                  ssh -o ProxyCommand='bin/client -q tower port web 22' web
+#                  sftp -D 'bin/client -q tower run web /usr/libexec/openssh/sftp-server'
+#
+# A VM is a name or a UUID; the Gateway takes only UUIDs, so a name is looked up in a report first. A
+# request that is one argument, such as 'start web', goes to the box as it is. At a terminal, a `run`
+# has it there. The first key that a box answers with is kept, and another one refused. Key and boxes
+# are in ${XDG_STATE_HOME:-~/.local/state}/horda-gateway-client.
 set -eu
 state=${XDG_STATE_HOME:-$HOME/.local/state}/horda-gateway-client
 # Short, as a socket's path has room for about a hundred bytes.
@@ -25,20 +34,85 @@ chmod 700 "$state"
 if [ "$1" = key ]; then exec cat "$state/key.pub"; fi
 up=
 if [ "$1" = up ]; then up=1; shift; fi
-port=22
-if [ "${1:-}" = -p ]; then port=${2:?}; shift 2; fi
+port=22 login=horda quiet=
+while getopts p:l:q option; do
+    case $option in
+        p) port=$OPTARG ;;
+        l) login=$OPTARG ;;
+        q) quiet=1 ;;
+        *) usage ;;
+    esac
+done
+shift $((OPTIND - 1))
 box=${1:-}
 [ -n "$box" ] || usage
 shift
+
+# Runs `$1 ssh`, with the options that each ssh to the box has and the arguments after $1.
+to_box() {
+    how=$1
+    shift
+    $how ssh -F none -e none -p "$port" -l "$login" -S "$sockets/horda-gateway-client-$login@$box.$port" \
+        -o "IdentityFile=$state/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes \
+        -o ConnectTimeout=5 -o "UserKnownHostsFile=$state/known_boxes" \
+        -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR "$@"
+}
+
 if [ -n "$up" ]; then
-    set -- -M -o ControlPersist=no -T -l horda -- "$box" report
-else
-    [ $# -gt 0 ] || usage
-    terminal=-T
-    if [ "$1" = run ] && [ -t 0 ]; then terminal=-t; fi
-    set -- -o ControlMaster=no "$terminal" -l horda -- "$box" "$*"
+    [ $# -eq 0 ] && [ -z "$quiet" ] || usage
+    to_box exec -M -o ControlPersist=no -T -- "$box" report
 fi
-exec ssh -F none -e none -p "$port" -S "$sockets/horda-gateway-client-$box.$port" -o "IdentityFile=$state/key" \
-    -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=5 \
-    -o "UserKnownHostsFile=$state/known_boxes" -o GlobalKnownHostsFile=/dev/null \
-    -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR "$@"
+[ $# -gt 0 ] || usage
+
+# Prints the UUID of the VM with the name $vm. Ends its ssh after one report, which would go on. That
+# ssh has a stderr of its own: an `up` holds on to it until the next report, and a program that reads
+# ours to its end would wait as long.
+# shellcheck disable=SC2317,SC2329  # to_box calls it
+look_up() {
+    python3 -c '
+import json, subprocess, sys
+name, box, *ssh = sys.argv[1:]
+pipe = subprocess.PIPE
+with subprocess.Popen(ssh, stdin=subprocess.DEVNULL, stdout=pipe, stderr=pipe) as asked:
+    line = asked.stdout.readline()
+    if not line:
+        sys.stderr.buffer.write(asked.stderr.read())
+        sys.exit(asked.wait() or 1)
+    asked.terminate()
+report = json.loads(line)
+if "error" in report:
+    sys.exit("client: " + report["message"])
+uuids = {vm["name"]: vm["uuid"] for vm in report["vms"]}
+if name not in uuids:
+    has, problem = ", ".join(sorted(uuids)) or "none", report["problem"]
+    sys.exit(f"client: {box} has no VM {name}; it has: {has}. {problem}".rstrip())
+print(uuids[name])
+' "$vm" "$box" "$@"
+}
+
+terminal=-T
+if [ $# -gt 1 ]; then
+    asked=$1 vm=$2
+    shift 2
+    case $asked in
+        start | shutdown | run | port)
+            printf '%s\n' "$vm" | grep -Eqx '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' ||
+                vm=$(to_box look_up -o ControlMaster=no -T -- "$box" report)
+            ;;
+    esac
+    if [ "$asked" = run ] && [ -t 0 ]; then terminal=-t; fi
+    set -- "$asked $vm${*:+ $*}"
+fi
+[ -n "$quiet" ] || to_box exec -o ControlMaster=no "$terminal" -- "$box" "$1"
+
+# What comes after the Gateway's line goes to our stdout, which is 4 here, and ssh's status to 3.
+pass() {
+    IFS= read -r line || [ -n "$line" ] || return 0
+    case $line in
+        '{"ok": true'*) exec cat >&4 ;;
+        *) printf '%s\n' "$line" >&2 ;;
+    esac
+}
+exec 4>&1
+status=$({ { to_box '' -o ControlMaster=no -T -- "$box" "$1" 3>&- 4>&- && echo 0 >&3 || echo $? >&3; } | pass 3>&-; } 3>&1)
+exit "$status"

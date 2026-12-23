@@ -84,8 +84,17 @@ Starts, shutdowns and refusals are in the journal: `journalctl -t horda-gateway`
 ```
 bin/client key                             # for the setup
 bin/client tower report
-bin/client tower run <uuid> 'echo hello'
+bin/client tower run web 'echo hello'
 ```
+
+With `-q` it stands in for ssh, so that other programs reach a VM through the box:
+
+```
+ssh -o ProxyCommand='bin/client -q tower port web 22' web
+sftp -D 'bin/client -q tower run web /usr/libexec/openssh/sftp-server'
+```
+
+`bin/client` alone shows all that it can do.
 
 What a Client may ask and what it hears is in [design/protocol.md](design/protocol.md).
 

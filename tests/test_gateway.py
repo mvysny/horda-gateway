@@ -9,24 +9,11 @@ import pty
 import signal
 import socket
 import subprocess
-import tempfile
 import threading
 import time
-from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from box import HERE_TOO, NOBODY, PHONE, WEB, Box, binding, domain
-
-
-@pytest.fixture
-def box() -> Iterator[Box]:
-    # Not tmp_path, which is too long for the name of a socket.
-    with tempfile.TemporaryDirectory(prefix="gw", ignore_cleanup_errors=True) as folder:
-        made = Box(Path(folder))
-        yield made
-        made.close()
-
 
 # --- what it refuses --------------------------------------------------------------------------
 
