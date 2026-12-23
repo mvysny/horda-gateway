@@ -1,0 +1,569 @@
+#!/usr/bin/python3 -I
+"""The Gateway: all that Horda's Client reaches on a box. sshd runs it for the user `horda`,
+whatever that login asks for, with the request in SSH_ORIGINAL_COMMAND. It does one of five things
+and ends:
+
+    report                  the box and its VMs, every two seconds, until the Client hangs up
+    start <uuid>            starts a VM
+    shutdown <uuid>         asks a VM to shut down
+    run <uuid> <command>    runs a command in a VM, with a terminal if the login has one
+    port <uuid> <port>      passes bytes to and from a port of the VM's own localhost
+
+What it says itself is JSON, an object to a line, on stdout: `{"ok": true}`, a report, or
+`{"error": "<CODE>", "message": "<for the user>"}` and an exit status of 1. The first line of a
+`run` or a `port` is always the Gateway's; all after it, and the status, is the VM's. With a
+terminal there is no such line, and an error is its message alone.
+
+`horda` is in the group `libvirt`, which is as good as root, so what this file lets through is what
+the box lets through. Nothing here starts a shell on the box, and of a request only a UUID and a
+port number, each checked, get into a command there; the command of a `run` goes to the VM unread.
+"""
+
+import fcntl
+import ipaddress
+import json
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import syslog
+import tempfile
+import time
+import tomllib
+from dataclasses import dataclass, field
+from typing import IO, NoReturn
+from xml.etree import ElementTree
+
+VERSION = 1
+"""Of what this file says and takes, not of the file."""
+
+CONFIG = "/etc/horda-gateway.toml"
+STATE = "/var/lib/horda"
+"""The home of `horda`: its key for the VMs, and in `masters` the connections to them."""
+PATH = "/usr/bin:/usr/sbin"
+
+SESSIONS = 8
+"""How many `run`s share a connection to a VM, whose sshd takes 10 (MaxSessions)."""
+MOST_RUNS = 400
+"""At once, in one VM."""
+
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+REQUEST = re.compile(
+    rf"(?P<report>report)"
+    rf"|(?P<power>start|shutdown) (?P<power_vm>{_UUID})"
+    rf"|run (?P<run_vm>{_UUID}) (?P<command>.+)"
+    rf"|port (?P<port_vm>{_UUID}) (?P<port>[1-9][0-9]{{0,4}})",
+    re.DOTALL,
+)
+
+
+class Refusal(Exception):
+    """Why the Gateway doesn't do what it was asked for."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+# --- the config -----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Config:
+    login: str
+    """The user to log in as in a VM that `logins` doesn't have."""
+    allow_unclean_network: bool = False
+    """Whether to connect to a VM that another VM could pose as."""
+    logins: dict[str, str] = field(default_factory=dict)
+    """By the VM's name."""
+
+
+def read_config() -> Config:
+    """Raises Refusal for anything it doesn't know: a mistyped setting mustn't pass for its
+    default."""
+    try:
+        with open(CONFIG, "rb") as file:
+            found = tomllib.load(file)
+    except (OSError, ValueError) as e:
+        raise Refusal("CONFIG_ERROR", f"{CONFIG}: {e}") from None
+    unknown = found.keys() - {"login", "allow_unclean_network", "vm"}
+    if unknown:
+        raise Refusal("CONFIG_ERROR", f"{CONFIG}: there is no setting {min(unknown)}")
+    unclean = found.get("allow_unclean_network", False)
+    if not isinstance(unclean, bool):
+        raise Refusal("CONFIG_ERROR", f"{CONFIG}: allow_unclean_network is true or false")
+    vms = found.get("vm", {})
+    if not isinstance(vms, dict):
+        raise Refusal("CONFIG_ERROR", f"{CONFIG}: a VM's settings go under [vm.<its name>]")
+    logins = {}
+    for name, settings in vms.items():
+        if not isinstance(settings, dict) or settings.keys() != {"login"}:
+            raise Refusal("CONFIG_ERROR", f"{CONFIG}: [vm.{name}] has a login and nothing else")
+        logins[name] = _login(settings["login"])
+    return Config(_login(found.get("login")), unclean, logins)
+
+
+def _login(given: object) -> str:
+    if not isinstance(given, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", given):
+        raise Refusal("CONFIG_ERROR", f"{CONFIG}: a login is a user's name, such as alice")
+    return given
+
+
+# --- libvirt --------------------------------------------------------------------------------------
+
+_MARK = "horda-gateway: "
+"""Starts a line that names what comes after it; virsh prints none like it."""
+
+
+def virsh(*commands: str) -> subprocess.CompletedProcess[str]:
+    """Runs the commands in one virsh, as each start of one takes longer than what it asks for. Goes
+    on after one that fails, and has the status of the last. Without -q, with which virsh's `echo`
+    ends no line."""
+    try:
+        return subprocess.run(
+            ["virsh", "-c", "qemu:///system", "; ".join(commands)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Refusal("LIBVIRT_ERROR", f"virsh doesn't answer: {e}") from None
+
+
+def _marked(name: str) -> str:
+    return f"echo {_MARK}{name}"
+
+
+def _parts(output: str) -> list[tuple[str, str]]:
+    """What virsh printed after each mark, with the mark's name."""
+    parts: list[tuple[str, list[str]]] = []
+    for line in output.splitlines():
+        if line.startswith(_MARK):
+            parts.append((line.removeprefix(_MARK), []))
+        elif parts:
+            parts[-1][1].append(line)
+    return [(name, "\n".join(lines).strip()) for name, lines in parts]
+
+
+def _domstats(text: str, key: str) -> dict[str, list[str]]:
+    """By the VM's name, the values that `virsh domstats` has for the keys that match."""
+    found: dict[str, list[str]] = {}
+    name = None
+    for line in text.splitlines():
+        if line.startswith("Domain: '") and line.endswith("'"):
+            name = line.removeprefix("Domain: '").removesuffix("'")
+        elif name is not None and (value := re.fullmatch(rf"\s*{key}=(.+)", line)):
+            found.setdefault(name, []).append(value[1])
+    return found
+
+
+def state_of(uuid: str) -> str:
+    """The VM's state in virsh's words, such as `shut off`."""
+    answer = virsh(f"domstate {uuid}")
+    state = answer.stdout.strip()
+    if not state:
+        raise _no_state(uuid, answer.stderr)
+    return state
+
+
+def _no_state(uuid: str, error: str) -> Refusal:
+    if "failed to get domain" in error:
+        return Refusal("NO_SUCH_VM", f"this box has no VM {uuid}")
+    return Refusal("LIBVIRT_ERROR", error.strip() or "virsh says nothing about the VM")
+
+
+# --- report, start, shutdown ----------------------------------------------------------------------
+
+
+def report() -> NoReturn:
+    while True:
+        say(_report())
+        time.sleep(2)
+
+
+def _report() -> dict[str, object]:
+    # user nice system idle iowait irq softirq steal; guest time is part of user already.
+    with open("/proc/stat") as file:
+        lines = file.readlines()
+    ticks = [int(word) for word in lines[0].split()[1:9]]
+    with open("/proc/meminfo") as file:
+        memory = {line.split(":")[0]: int(line.split()[1]) * 1024 for line in file}
+    answer = virsh(
+        _marked("all"),
+        "list --all --uuid --name",
+        _marked("running"),
+        "list --state-running --uuid",
+        _marked("off"),
+        "list --inactive --uuid",
+        _marked("stats"),
+        "domstats --cpu-total --list-running",
+    )
+    # As virsh answers, which is when it read the VMs' times.
+    with open("/proc/uptime") as file:
+        uptime = float(file.read().split()[0])
+    parts = dict(_parts(answer.stdout))
+    running, off = (set(parts.get(each, "").split()) for each in ("running", "off"))
+    times = _domstats(parts.get("stats", ""), r"cpu\.time")
+    vms = []
+    for line in parts.get("all", "").splitlines():
+        uuid, _, name = line.strip().partition(" ")
+        name = name.strip()
+        if not re.fullmatch(_UUID, uuid):
+            continue
+        state = "running" if uuid in running else "off" if uuid in off else "other"
+        vm: dict[str, object] = {"uuid": uuid, "name": name, "state": state}
+        if name in times:
+            vm["cpu_time"] = int(times[name][0])
+        vms.append(vm)
+    return {
+        "version": VERSION,
+        "vms": vms,
+        "problem": answer.stderr.strip(),
+        "cores": sum(bool(re.match(r"cpu\d", line)) for line in lines),
+        "cpu_busy": sum(ticks) - ticks[3] - ticks[4],
+        "cpu_total": sum(ticks),
+        "memory_used": memory["MemTotal"] - memory["MemAvailable"],
+        "memory_total": memory["MemTotal"],
+        "uptime": uptime,
+    }
+
+
+def power(action: str, uuid: str) -> None:
+    """Starts the VM or asks it to shut down. That it runs already, or is off, is no error: the
+    Client's report may be two seconds old."""
+    done = ("running",) if action == "start" else ("shut off", "crashed")
+    if state_of(uuid) not in done:
+        answer = virsh(f"{action} {uuid}")
+        # Another request may have done it meanwhile.
+        if answer.returncode and state_of(uuid) not in done:
+            why = answer.stderr.strip() or f"virsh doesn't {action} the VM"
+            raise Refusal("LIBVIRT_ERROR", why)
+        log(f"{action} {uuid}")
+    say({"ok": True})
+
+
+# --- where a VM is, and whether another could answer there ----------------------------------------
+
+CLEAN_FILTER = "clean-traffic"
+"""libvirt's filter that keeps a VM to its own MAC and to the IPs that it is given."""
+
+
+@dataclass(frozen=True)
+class Place:
+    name: str
+    address: str
+
+
+@dataclass(frozen=True)
+class Binding:
+    """A port's filter."""
+
+    owner: str
+    """The name of the VM whose port it is."""
+    filter: str
+    ips: tuple[str, ...]
+
+
+def locate(uuid: str, config: Config) -> Place:
+    """Where to connect to the VM: at its filter's address, where no other VM can pose as it, or, if
+    the config allows it, at the one that libvirt gave out or has seen."""
+    answer = virsh(
+        _marked("state"),
+        f"domstate {uuid}",
+        _marked("name"),
+        f"domname {uuid}",
+        _marked("domain"),
+        f"dumpxml {uuid}",
+        _marked("ports"),
+        "domstats --interface --list-running",
+        _marked("bindings"),
+        "nwfilter-binding-list",
+        _marked("addresses"),
+        f"domifaddr {uuid} --source lease",
+        f"domifaddr {uuid} --source arp",
+    )
+    parts = dict(_parts(answer.stdout))
+    if not parts.get("state"):
+        raise _no_state(uuid, answer.stderr)
+    name = parts.get("name", "") or uuid
+    if parts["state"] != "running":
+        raise Refusal("VM_NOT_RUNNING", f"{name} is {parts['state']}")
+    address, unclean = network(name, parts, _bindings(parts.get("bindings", "")))
+    if address is None:
+        if not config.allow_unclean_network:
+            why = "; ".join(unclean)
+            raise Refusal("NETWORK_NOT_CLEAN", f"another VM could pose as {name}: {why}")
+        address = _seen(parts.get("addresses", ""))
+        if address is None:
+            raise Refusal("VM_UNREACHABLE", f"{name} has no network address yet")
+    return Place(name, address)
+
+
+def network(
+    vm: str, parts: dict[str, str], bindings: dict[str, Binding]
+) -> tuple[str | None, list[str]]:
+    """The VM's address where its network is clean, or None, and what lets another VM pose as it.
+
+    Clean means: every port of the VM's bridge has a `clean-traffic` filter with an `IP`, and no
+    other port has the VM's. A bridge to the LAN has the box's NIC among its ports, with no filter,
+    so a VM on one is never clean. Of a VM with more than one network, one clean is enough.
+    """
+    domain = _xml(parts.get("domain", ""))
+    if domain is None:
+        return None, [f"virsh doesn't describe {vm}"]
+    interfaces = domain.findall("devices/interface")
+    if not interfaces:
+        return None, [f"{vm} has no network"]
+    owners = {
+        port: name
+        for name, ports in _domstats(parts.get("ports", ""), r"net\.\d+\.name").items()
+        for port in ports
+    }
+
+    def who(port: str) -> str:
+        """The port's VM, or the port itself, such as a NIC, which is no VM's."""
+        binding = bindings.get(port)
+        return (binding and binding.owner) or owners.get(port) or f"the port {port}"
+
+    links = _links()
+    unclean: list[str] = []
+    for interface in interfaces:
+        target, source = interface.find("target"), interface.find("source")
+        dev = None if target is None else target.get("dev")
+        bridge = None if source is None else source.get("bridge")
+        if dev is None or bridge is None:
+            unclean.append(f"{vm} has a network that is no bridge")
+            continue
+        ports = [port for port, master in links if master == bridge]
+        if dev not in ports:
+            unclean.append(f"the box doesn't list the ports of {bridge}")
+            continue
+        why = []
+        for port in ports:
+            binding = bindings.get(port)
+            if binding is None or binding.filter != CLEAN_FILTER:
+                why.append(f"{who(port)} has no {CLEAN_FILTER} filter")
+            elif not binding.ips:
+                why.append(f"{who(port)}'s {CLEAN_FILTER} filter has no IP")
+        if not why:
+            address = bindings[dev].ips[0]
+            why = [
+                f"{who(port)}'s filter has {vm}'s IP too"
+                for port, binding in bindings.items()
+                if port != dev and address in binding.ips
+            ]
+            if not why:
+                return address, []
+        unclean += why
+    return None, list(dict.fromkeys(unclean))
+
+
+def _bindings(listed: str) -> dict[str, Binding]:
+    """The filter of each filtered port, from the ports that `virsh nwfilter-binding-list` lists.
+    One that virsh doesn't describe is left out, and so counts as a port with no filter."""
+    ports = [line.split()[0] for line in listed.splitlines()[2:] if line.strip()]
+    # Linux lets a port's name have nearly anything in it, and virsh would take a `;`.
+    ports = [port for port in ports if re.fullmatch(r"[A-Za-z0-9_.-]+", port)]
+    if not ports:
+        return {}
+    asked = [each for port in ports for each in (_marked(port), f"nwfilter-binding-dumpxml {port}")]
+    found = {}
+    for port, text in _parts(virsh(*asked).stdout):
+        root = _xml(text)
+        reference = None if root is None else root.find("filterref")
+        if root is None or reference is None:
+            continue
+        ips = [each.get("value", "") for each in reference.findall("parameter[@name='IP']")]
+        owner = root.findtext("owner/name") or ""
+        found[port] = Binding(owner, reference.get("filter", ""), tuple(ips))
+    return found
+
+
+def _links() -> list[tuple[str, str]]:
+    """Each port of a bridge on the box, with its bridge."""
+    answer = subprocess.run(
+        ["ip", "-j", "link", "show"], stdin=subprocess.DEVNULL, capture_output=True, text=True
+    )
+    try:
+        links = json.loads(answer.stdout)
+    except ValueError:
+        return []
+    return [(link["ifname"], link["master"]) for link in links if "master" in link]
+
+
+def _seen(text: str) -> str | None:
+    """The first address that another machine can connect to, from `virsh domifaddr`."""
+    for word in text.split():
+        try:
+            address = ipaddress.ip_interface(word).ip
+        except ValueError:
+            continue
+        if not address.is_link_local and not address.is_loopback:
+            return str(address)
+    return None
+
+
+def _xml(text: str) -> ElementTree.Element | None:
+    try:
+        return ElementTree.fromstring(text)
+    except ElementTree.ParseError:
+        return None
+
+
+# --- run, port ------------------------------------------------------------------------------------
+
+
+def run(uuid: str, command: str, config: Config) -> int:
+    held, number = _place(uuid)
+    terminal = os.isatty(0)
+    ssh = connect(uuid, number // SESSIONS, config)
+    if not terminal:
+        say({"ok": True})
+    with held:
+        return follow([*ssh, "-t" if terminal else "-T", "--", "vm", command])
+
+
+def port(uuid: str, number: int, config: Config) -> int:
+    if number > 65535:
+        raise Refusal("BAD_REQUEST", f"{number} is no port")
+    # A port is no session for the VM's sshd, so it takes no place.
+    ssh = connect(uuid, 0, config)
+    say({"ok": True})
+    # By its name, as an app may listen at ::1 alone: the VM's sshd tries each address that it has.
+    return follow([*ssh, "-W", f"localhost:{number}", "--", "vm"])
+
+
+def _place(uuid: str) -> tuple[IO[str], int]:
+    """A place on a connection to the VM, ours until the file is closed, however this process
+    ends."""
+    for number in range(MOST_RUNS):
+        file = open(f"{STATE}/masters/{uuid}.place{number}", "w")  # noqa: SIM115, the caller does
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return file, number
+        except BlockingIOError:
+            file.close()
+    raise Refusal("TOO_MANY", f"{MOST_RUNS} commands run in the VM already")
+
+
+def connect(uuid: str, number: int, config: Config) -> list[str]:
+    """Makes the connection to the VM that has this number unless it is up, and returns the ssh that
+    goes through it. The network is checked each time, also for a connection that is up: past the
+    VM's own limit of sessions, ssh connects once more by itself."""
+    place = locate(uuid, config)
+    login = config.logins.get(place.name, config.login)
+    socket = f"{STATE}/masters/{uuid}.{number}"
+    ssh = ["ssh", "-F", "none", "-S", socket, "-i", f"{STATE}/id_ed25519", "-e", "none"]
+    options = [
+        f"HostName={place.address}",
+        f"User={login}",
+        "IdentitiesOnly=yes",
+        "IdentityAgent=none",
+        "BatchMode=yes",
+        # A VM's key isn't checked: where the network is clean, only the VM answers at its address.
+        "StrictHostKeyChecking=no",
+        "UserKnownHostsFile=/dev/null",
+        "GlobalKnownHostsFile=/dev/null",
+        "LogLevel=ERROR",
+        "ConnectTimeout=5",
+        "ServerAliveInterval=5",
+    ]
+    ssh += [word for option in options for word in ("-o", option)]
+    # The first request connects, and the others wait for it.
+    with open(f"{socket}.lock", "w") as lock, tempfile.TemporaryFile() as errors:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        none = subprocess.DEVNULL
+        check = [*ssh, "-O", "check", "vm"]
+        if subprocess.run(check, stdin=none, stdout=none, stderr=none).returncode:
+            # Its errors go into a file: it stays in the background, and would keep a pipe open.
+            master = [*ssh, "-M", "-f", "-N", "-o", "ControlPersist=300", "--", "vm"]
+            if subprocess.run(master, stdin=none, stdout=none, stderr=errors).returncode:
+                errors.seek(0)
+                raise _no_login(place.name, login, errors.read().decode(errors="replace").strip())
+    return [*ssh, "-o", "ControlMaster=no"]
+
+
+def _no_login(vm: str, login: str, error: str) -> Refusal:
+    if "Permission denied" in error:
+        with open(f"{STATE}/id_ed25519.pub") as file:
+            key = file.read().strip()
+        where = f"~/.ssh/authorized_keys of {login}"
+        message = f"{vm} doesn't let this box in. Put its key into {where} there: {key}"
+        return Refusal("VM_REFUSED_LOGIN", message)
+    return Refusal("VM_UNREACHABLE", f"{vm} doesn't answer ssh: {error}")
+
+
+def follow(argv: list[str]) -> int:
+    """Runs the program with this one's own stdin and stdout, and returns its status. Ends it when
+    the Client hangs up, which a program that prints nothing wouldn't notice."""
+    child = subprocess.Popen(argv)
+    ends = select.poll()
+    ends.register(os.pidfd_open(child.pid), select.POLLIN)
+    ends.register(1, 0)  # for no event but that nobody reads it any more
+    if all(end == 1 for end, _ in ends.poll()):
+        child.terminate()
+    status = child.wait()
+    return status if status >= 0 else 128 - status
+
+
+# --- the request ----------------------------------------------------------------------------------
+
+
+def say(what: dict[str, object]) -> None:
+    print(json.dumps(what), flush=True)
+
+
+def log(what: str) -> None:
+    syslog.syslog(f"{what}, for {os.environ.get('SSH_CONNECTION', 'nobody').split()[0]}")
+
+
+def answer(request: str) -> int:
+    asked = REQUEST.fullmatch(request)
+    if asked is None:
+        raise Refusal("BAD_REQUEST", "the Gateway knows no such request")
+    config = read_config()
+    if asked["report"]:
+        report()
+    if asked["power"]:
+        power(asked["power"], asked["power_vm"])
+        return 0
+    if asked["run_vm"]:
+        return run(asked["run_vm"], asked["command"], config)
+    return port(asked["port_vm"], int(asked["port"]), config)
+
+
+def main() -> int:
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    syslog.openlog("horda-gateway", 0, syslog.LOG_AUTHPRIV)
+    request = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    # virsh translates its words, such as a VM's state, unless the locale is C's.
+    known = {"PATH": PATH, "HOME": STATE, "LC_ALL": "C.UTF-8"}
+    kept = {name: os.environ[name] for name in ("TERM", "SSH_CONNECTION") if name in os.environ}
+    os.environ.clear()
+    os.environ.update(known | kept)
+    try:
+        return answer(request)
+    except BrokenPipeError:
+        # The Client hung up. Python would say so once more as it closes stdout.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+        return 1
+    except Refusal as e:
+        refusal = e
+    except Exception as e:
+        refusal = Refusal("INTERNAL_ERROR", f"the Gateway failed: {type(e).__name__}: {e}")
+    # Neither the request nor the message, which may have a secret of a command's in them.
+    log(f"refused: {refusal.code}")
+    if os.isatty(0):
+        print(refusal.message)
+    else:
+        say({"error": refusal.code, "message": refusal.message})
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

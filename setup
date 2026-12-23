@@ -1,0 +1,117 @@
+#!/bin/sh
+# Puts the Gateway on this box, or adds the key of one more Client to it. Run it with sudo, from the
+# folder that has horda-gateway:
+#
+#     sudo gateway/setup LOGIN 'KEY'
+#
+# LOGIN is the user that the Gateway logs in as in the VMs, and KEY the Client's public key, one line.
+# It makes the user `horda`, that sshd ties to the Gateway, the box's own key for its VMs, and
+# /etc/horda-gateway.toml, which it leaves alone if it is there. It prints what to do next.
+set -eu
+
+PROGRAM=/usr/local/bin/horda-gateway
+CONFIG=/etc/horda-gateway.toml
+SSHD=/etc/ssh/sshd_config.d/10-horda-gateway.conf
+KEYS=/etc/ssh/horda_authorized_keys
+STATE=/var/lib/horda
+
+die() { echo "setup: $*" >&2; exit 1; }
+
+[ $# -eq 2 ] || die "usage: sudo gateway/setup LOGIN 'KEY'"
+login=$1 key=$2
+from=$(dirname "$0")
+[ "$(id -u)" -eq 0 ] || die "needs root: run it with sudo"
+echo "$login" | grep -Eqx '[A-Za-z0-9_][A-Za-z0-9_.-]*' || die "'$login' is not a user's name"
+[ "$(printf '%s\n' "$key" | wc -l)" -eq 1 ] || die "the key has to be one line"
+# No options before it: they would be the box's rules, set by whoever sent the key.
+echo "$key" | grep -Eq '^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+ [A-Za-z0-9+/=]+( |$)' || die "that is no public key"
+echo "$key" | ssh-keygen -l -f - >/dev/null || die "that is no public key"
+for each in virsh ip python3 ssh sshd ssh-keygen; do
+    command -v "$each" >/dev/null || die "this box has no $each"
+done
+python3 -c 'import tomllib' 2>/dev/null || die "the Gateway needs Python 3.11 or newer"
+getent group libvirt >/dev/null || die "this box has no group libvirt"
+# Tailscale's own ssh server answers in sshd's place on the Tailscale address, and neither the file
+# below nor the list of keys holds there.
+if command -v tailscale >/dev/null && tailscale debug prefs 2>/dev/null | grep -q '"RunSSH": *true'; then
+    die "Tailscale's own ssh server is on, and lets horda past the Gateway: tailscale set --ssh=false"
+fi
+
+install -m 755 "$from/horda-gateway" "$PROGRAM"
+
+# sshd's file comes before the user, who so never exists without it.
+cat > "$SSHD" <<END
+# Written by Horda's gateway/setup. Whatever key logs in as horda, the Gateway is what runs.
+Match User horda
+  ForceCommand $PROGRAM
+  AuthorizedKeysFile $KEYS
+  AuthenticationMethods publickey
+  DisableForwarding yes
+  PermitUserRC no
+  MaxSessions 100
+END
+chmod 644 "$SSHD"
+undo() { rm -f "$SSHD"; die "$*"; }
+sshd -t || undo "sshd doesn't take $SSHD, which is removed again"
+effective=$(sshd -T -C user=horda,host=localhost,addr=127.0.0.1)
+# OpenSSH 10.2 prints the keywords in lower case, 10.5 as in its manual.
+for want in "ForceCommand $PROGRAM" "AuthorizedKeysFile $KEYS" "AuthenticationMethods publickey" \
+        "DisableForwarding yes"; do
+    echo "$effective" | grep -Fqix "$want" ||
+        undo "sshd's other files keep '$want' from holding for horda; $SSHD is removed again"
+done
+if echo "$effective" | grep -Eqi '^allow(users|groups) '; then
+    echo "setup: sshd has AllowUsers or AllowGroups here: they have to let horda in" >&2
+fi
+systemctl reload sshd 2>/dev/null || systemctl reload ssh || die "sshd didn't reload"
+
+if ! getent passwd horda >/dev/null; then
+    useradd --system --no-create-home --home-dir "$STATE" --shell /bin/sh horda
+fi
+# A password that nothing matches, as sshd may refuse a user whose password is locked.
+usermod -aG libvirt -p '*' horda
+install -d -m 700 -o horda -g horda "$STATE" "$STATE/masters"
+if [ ! -e "$STATE/id_ed25519" ]; then
+    ssh-keygen -q -t ed25519 -N '' -C "horda@$(uname -n)" -f "$STATE/id_ed25519"
+    chown horda:horda "$STATE/id_ed25519" "$STATE/id_ed25519.pub"
+fi
+
+if [ ! -e "$CONFIG" ]; then
+    cat > "$CONFIG" <<END
+# The Gateway's settings, read at each request.
+
+# The user to log in as in the VMs.
+login = "$login"
+
+# Whether to connect to a VM that another VM could pose as, as its network has no clean-traffic
+# filter.
+allow_unclean_network = false
+
+# A VM with another user, by its name:
+# [vm.web]
+# login = "fedora"
+END
+    chmod 644 "$CONFIG"
+elif ! grep -Fqx "login = \"$login\"" "$CONFIG"; then
+    echo "setup: $CONFIG is there already and stays as it is; its login isn't $login" >&2
+    login="the login there"
+fi
+
+touch "$KEYS"
+chmod 644 "$KEYS"
+grep -Fqx "$key" "$KEYS" || echo "$key" >> "$KEYS"
+if command -v restorecon >/dev/null; then restorecon -R "$PROGRAM" "$CONFIG" "$SSHD" "$KEYS" "$STATE"; fi
+
+echo "The Gateway is set up. Put this line into ~/.ssh/authorized_keys of $login in each VM:"
+echo
+cat "$STATE/id_ed25519.pub"
+echo
+echo "When Horda asks about this box's key, it has to be this one:"
+echo
+# The first kind that sshd has here, in the order in which Horda picks the one it shows.
+for kind in ed25519 ecdsa rsa; do
+    if [ -e "/etc/ssh/ssh_host_${kind}_key.pub" ]; then
+        ssh-keygen -l -f "/etc/ssh/ssh_host_${kind}_key.pub"
+        break
+    fi
+done
