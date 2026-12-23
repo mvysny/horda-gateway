@@ -51,7 +51,8 @@ sudo ./setup LOGIN 'KEY'
 
 `LOGIN` is your user in the VMs, and `KEY` the Client's public key, which Horda shows as you add a
 box. The setup makes the user `horda`, the box's own key for its VMs, `/etc/horda-gateway.toml` and
-a file of sshd's, and asks sshd whether that file holds. Then it prints two things:
+a file of sshd's, and asks sshd whether that file holds. It prints each step, and at the end two
+things:
 
 - the box's public key, for `~/.ssh/authorized_keys` of `LOGIN` in each VM;
 - the fingerprint of the box's sshd, to compare with the one that Horda shows.
