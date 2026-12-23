@@ -35,6 +35,12 @@ marker already says where a claim came from, so the prose doesn't repeat it.
 - With `DisableForwarding yes`, `-W`, `-L` to a port or a unix socket, `-D`, `-R` and `-w` all fail, also on a shared connection; `ForceCommand` takes SFTP's place too. **[verified 2026-12-23, OpenSSH 10.5p1]**
 - Ubuntu starts sshd at the first connection, by `ssh.socket`. Before that `/run/sshd` isn't there, and `sshd -t` fails with `Missing privilege separation directory`. **[verified 2026-12-23, Ubuntu 26.04]**
 
+- `AuthorizedKeysCommand none` and `TrustedUserCAKeys none` in a `Match` block hold against others set for the whole box. **[verified 2026-12-23, OpenSSH 10.2p1]**
+
+## R_long_request — How long may the command be that a client sends to sshd?
+
+- sshd passes it on in `SSH_ORIGINAL_COMMAND`, and Linux starts no program with a variable over 128 KB: a `run` with a command of 130,900 bytes got through, and one of 131,100 ended with the login shell's `Argument list too long` and a status of 1. **[verified 2026-12-23, OpenSSH 10.2p1, with fish as the shell]**
+
 ## R_tailscale_ssh — What does Tailscale's own ssh server do to sshd?
 
 - Where it is on, it takes port 22 of the Tailscale address, and neither sshd's files nor its lists of keys count there. **[docs, tailscale.com/docs/features/tailscale-ssh, 2026-12-23]**
@@ -52,5 +58,7 @@ Horda's `design/research.md` has the whole of it, under the same slug.
 ## R_virsh — What does `virsh` print, and what does it take?
 
 - One `virsh` runs several commands, `'one; two'`, goes on after one that fails and has the status of the last. **[verified 2026-12-23, libvirt 12.6.0]**
+- `virsh shutdown` of a VM with a guest agent waits up to 60 s for the VM to say that it shuts down. **[src, libvirt 12.0.0, `qemuAgentShutdown`]**
+- libvirt goes on with a start whose `virsh` was killed. **[unverified]**
 - With `-q`, its own `echo` ends no line. **[verified 2026-12-23, same]**
 - A VM that is off has no port on the bridge. **[verified 2026-12-23, same]**

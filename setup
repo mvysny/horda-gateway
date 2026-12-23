@@ -63,6 +63,9 @@ Match User horda
   ForceCommand $PROGRAM
   AuthorizedKeysFile $KEYS
   AuthenticationMethods publickey
+  # No key but those of the list, whatever else the box takes keys from for its other users.
+  AuthorizedKeysCommand none
+  TrustedUserCAKeys none
   DisableForwarding yes
   PermitUserRC no
   MaxSessions 100
@@ -76,7 +79,7 @@ sshd -t || undo "sshd doesn't take $SSHD, which is removed again"
 effective=$(sshd -T -C user=horda,host=localhost,addr=127.0.0.1)
 # OpenSSH 10.2 prints the keywords in lower case, 10.5 as in its manual.
 for want in "ForceCommand $PROGRAM" "AuthorizedKeysFile $KEYS" "AuthenticationMethods publickey" \
-        "DisableForwarding yes"; do
+        "AuthorizedKeysCommand none" "TrustedUserCAKeys none" "DisableForwarding yes"; do
     echo "$effective" | grep -Fqix "$want" ||
         undo "sshd's other files keep '$want' from holding for horda; $SSHD is removed again"
 done

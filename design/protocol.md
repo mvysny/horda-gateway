@@ -11,6 +11,9 @@ A Client logs in to the box's sshd as `horda`, and ssh's command is the request.
 `report`, `start`, `shutdown`, `run` and `port`.
 
 - One space is between the words. A UUID is in lower case, as `virsh` prints it.
+- **A request has room for some 128 KB.** A longer one never reaches the Gateway: there is no first
+  line, only an error of the shell's on stderr and a status that isn't 0 (`R_long_request`). A long
+  script goes to a `run`'s stdin.
 - No request has an address in it: the Gateway finds the VM by its UUID.
 - What the Gateway says itself is JSON on stdout, one object to a line. The report below is broken
   into more lines only to be easier to read.
@@ -59,7 +62,9 @@ Starts the VM. The answer, once `virsh` has started it, which is before the VM h
 {"ok": true}
 ```
 
-The exit status is 0. A VM that runs already is no error. Errors: `NO_SUCH_VM`, `LIBVIRT_ERROR`.
+The exit status is 0. A VM that runs already is no error. The answer may take minutes, as for a VM
+whose memory was saved. After five there is a `LIBVIRT_ERROR`, but the VM may start all the same,
+which the reports show. Errors: `NO_SUCH_VM`, `LIBVIRT_ERROR`.
 
 ## `shutdown <uuid>`
 
@@ -69,8 +74,8 @@ Asks the VM to shut down. The answer, once it is asked, not once it is off:
 {"ok": true}
 ```
 
-The exit status is 0. A VM that is off is no error. Whether it went off is in the reports. Errors:
-`NO_SUCH_VM`, `LIBVIRT_ERROR`.
+The exit status is 0. A VM that is off is no error. Whether it went off is in the reports. The answer
+may take as long as that of a `start`. Errors: `NO_SUCH_VM`, `LIBVIRT_ERROR`.
 
 ## `run <uuid> <command>`
 

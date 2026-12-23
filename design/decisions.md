@@ -35,8 +35,9 @@ sshd's file and the list of keys are root's, so `horda` can't change them. `hord
 group `libvirt`, so the script is the wall; an account of its own keeps smaller mistakes away from
 the user's files and from `sudo`. `setup` writes sshd's file before it makes the user, who so never
 exists without it, and asks `sshd -T` whether the file holds, as another file of sshd's may come
-first. It leaves alone a user `horda` who was there before, since tying down that account would lock
-somebody out.
+first. That file also turns off sshd's other sources of keys, a command or a certificate authority of
+the box's, so the list is all there is. `setup` leaves alone a user `horda` who was there before,
+since tying down that account would lock somebody out.
 
 ## D_clean_network — Why look at the network's filters at each request, rather than check a VM's key?
 

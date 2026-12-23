@@ -117,11 +117,17 @@ def _login(given: object) -> str:
 
 # --- libvirt --------------------------------------------------------------------------------------
 
+ANSWER_SECONDS = 30
+"""How long virsh may take to say how things are."""
+POWER_SECONDS = 300
+"""How long it may take to start a VM, which reads back all the memory of one that was saved, or to
+ask one to shut down, where libvirt waits for the VM's guest agent."""
+
 _MARK = "horda-gateway: "
 """Starts a line that names what comes after it; virsh prints none like it."""
 
 
-def virsh(*commands: str) -> subprocess.CompletedProcess[str]:
+def virsh(*commands: str, seconds: int = ANSWER_SECONDS) -> subprocess.CompletedProcess[str]:
     """Runs the commands in one virsh, as each start of one takes longer than what it asks for. Goes
     on after one that fails, and has the status of the last. Without -q, with which virsh's `echo`
     ends no line."""
@@ -132,10 +138,10 @@ def virsh(*commands: str) -> subprocess.CompletedProcess[str]:
             capture_output=True,
             text=True,
             errors="replace",
-            timeout=30,
+            timeout=seconds,
         )
-    except subprocess.TimeoutExpired as e:
-        why = f"virsh doesn't answer within {e.timeout} seconds"
+    except subprocess.TimeoutExpired:
+        why = f"virsh doesn't answer within {seconds} seconds"
         raise Refusal("LIBVIRT_ERROR", why) from None
     except OSError as e:
         raise Refusal("LIBVIRT_ERROR", f"virsh doesn't start: {e}") from None
@@ -244,12 +250,13 @@ def power(action: str, uuid: str) -> None:
     Client's report may be two seconds old."""
     done = ("running",) if action == "start" else ("shut off", "crashed")
     if state_of(uuid) not in done:
-        answer = virsh(f"{action} {uuid}")
+        # Before it is done: libvirt may go on with it also where virsh doesn't come back.
+        log(f"{action} {uuid}")
+        answer = virsh(f"{action} {uuid}", seconds=POWER_SECONDS)
         # Another request may have done it meanwhile.
         if answer.returncode and state_of(uuid) not in done:
             why = answer.stderr.strip() or f"virsh doesn't {action} the VM"
             raise Refusal("LIBVIRT_ERROR", why)
-        log(f"{action} {uuid}")
     say({"ok": True})
 
 

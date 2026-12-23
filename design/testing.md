@@ -10,8 +10,9 @@ heading.
 
 The tests run the real script against a real sshd on this computer, which stands for the VM.
 `virsh` and `ip` are stand-ins. `tests/bin/client` asks through a second sshd, which stands for the
-box's own. So the gate has nothing of `setup`, sshd's file for `horda`, SELinux, libvirt's words and
-filters, or a neighbour that turns hostile: those take root and a box.
+box's own. Of `setup` they have only the file that it writes for sshd, and what `sshd -T` makes of
+it. So the gate has nothing of the rest of `setup`, SELinux, libvirt's words and filters, or a
+neighbour that turns hostile: those take root and a box.
 
 ## A box to break
 
@@ -37,7 +38,7 @@ run the setup with `tests/bin/client key`'s line, and put the key that it prints
 - **A connection that was killed:** `SIGKILL` for the ssh of `horda`; three more requests share one
   new connection and print nothing of ssh's.
 - **`setup`,** on Ubuntu too, whose `sh` is dash: with only `ssh.socket` up, a second time with
-  another key, with a list whose last line has no end, with a login and a key of two lines, with a
-  user `horda` of somebody else's.
+  another key, with an `AuthorizedKeysCommand` for the whole box, with a list whose last line has no
+  end, with a login and a key of two lines, with a user `horda` of somebody else's.
 - **SELinux:** `ausearch --input-logs -m avc -ts today` finds nothing. Without `--input-logs` it reads
   stdin, and waits for ever over ssh.

@@ -123,8 +123,7 @@ def test_a_report_says_what_is_wrong_with_libvirt(box: Box) -> None:
 
 def test_a_virsh_that_hangs(box: Box) -> None:
     program = box.program.read_text()
-    assert program.count("timeout=30") == 1
-    box.program.write_text(program.replace("timeout=30", "timeout=1"))
+    box.program.write_text(program.replace("ANSWER_SECONDS = 30", "ANSWER_SECONDS = 1"))
     asked = box.popen("report")
     assert asked.stdout is not None
     assert json.loads(asked.stdout.readline())["version"] == 1
@@ -134,6 +133,43 @@ def test_a_virsh_that_hangs(box: Box) -> None:
     # A report ends with the error, after those that went well.
     last = json.loads(asked.communicate(timeout=20)[0].splitlines()[-1])
     assert (asked.returncode, last["error"], last["message"]) == (1, *said)
+
+
+def _slow_to_act(box: Box, seconds: int) -> None:
+    """Lets virsh take its time over a `start` or a `shutdown`, and over nothing else."""
+    virsh = (box.bin / "virsh").rename(box.bin / "quick-virsh")
+    slow = f"case $3 in start* | shutdown*) sleep {seconds} ;; esac"
+    (box.bin / "virsh").write_text(f'#!/bin/sh\n{slow}\nexec {virsh} "$@"\n')
+    (box.bin / "virsh").chmod(0o755)
+
+
+def test_a_vm_may_take_long_to_start_and_to_shut_down(box: Box) -> None:
+    program = box.program.read_text()
+    box.program.write_text(program.replace("ANSWER_SECONDS = 30", "ANSWER_SECONDS = 1"))
+    _slow_to_act(box, 2)
+    for action in ("shutdown", "start"):
+        assert box.ask(f"{action} {WEB}") == (0, {"ok": True}, b"")
+
+
+def test_a_start_that_virsh_does_not_come_back_from_is_in_the_journal(box: Box) -> None:
+    """As libvirt may go on with it."""
+    box.vms[WEB]["state"] = "shut off"
+    box.save()
+    _slow_to_act(box, 3)
+    journal = box.folder / "journal"
+    program = box.program.read_text().replace("POWER_SECONDS = 300", "POWER_SECONDS = 1")
+    assert program.count("import syslog\n") == 1
+    stand_in = f"""
+class syslog:
+    LOG_AUTHPRIV = 0
+    openlog = lambda *_: None
+    syslog = lambda line: print(line, file=open("{journal}", "a"))
+"""
+    box.program.write_text(program.replace("import syslog\n", stand_in))
+    said = ("LIBVIRT_ERROR", "virsh doesn't answer within 1 seconds")
+    assert box.refusal(f"start {WEB}") == said
+    lines = [line.partition(",")[0] for line in journal.read_text().splitlines()]
+    assert lines == [f"start {WEB}", "refused: LIBVIRT_ERROR"]
 
 
 def test_a_box_without_virsh(box: Box) -> None:
