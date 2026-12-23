@@ -10,8 +10,8 @@ else
     echo "tests/bin/check: no shellcheck here, CI runs it" >&2
 fi
 if command -v ruff >/dev/null; then
-    ruff check . horda-gateway
-    ruff format --check . horda-gateway
+    ruff check . horda-gateway authorize-vms
+    ruff format --check . horda-gateway authorize-vms
 else
     # Ubuntu packages no ruff.
     echo "tests/bin/check: no ruff here, so no lint and no format check; CI's Fedora job runs them" >&2

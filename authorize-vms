@@ -1,0 +1,341 @@
+#!/usr/bin/python3 -I
+"""Lets the Gateway into this box's VMs: puts the box's key into `~/.ssh/authorized_keys` of each VM
+that doesn't take it yet, and checks that the Gateway gets in. Run it on the box after the setup,
+and again whenever there is a new VM, as yourself and without sudo, as it logs in to the VMs with
+your own keys:
+
+    ./authorize-vms             adds the key where it is missing
+    ./authorize-vms --check     only looks, and changes nothing
+    ./authorize-vms --remove    takes the key out again
+
+You have to be able to log in to the VMs from this box without a password; keys that are on another
+computer do with `ssh -A`. It never asks for a VM's password and starts no VM. It ends with a line
+for each VM, and a status of 1 if one that runs isn't as it should be.
+
+It asks for sudo, to look as the user `horda` does: this same file then runs as `horda`, with the
+installed Gateway's own code saying where a VM is, and the installed Gateway logging in to it.
+"""
+
+import argparse
+import filecmp
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+from pathlib import Path
+from typing import Any, NoReturn
+
+PROGRAM = "/usr/local/bin/horda-gateway"
+
+
+@dataclass
+class VM:
+    """A VM as the Gateway finds it."""
+
+    uuid: str
+    name: str
+    code: str = "OK"
+    """`OK` where the Gateway gets in, `OFF`, or the code of what it says instead."""
+    message: str = ""
+    login: str = ""
+    address: str = ""
+    passwords: bool = False
+    """Whether its sshd takes passwords too. Known only where the Gateway gets in."""
+
+
+# --- as horda -------------------------------------------------------------------------------------
+
+
+def look(only: list[str]) -> dict[str, object]:
+    """The box's key and how the Gateway fares with each VM, or with those that have these UUIDs."""
+    gateway = _gateway()
+    # As the Gateway's own `main` does it.
+    os.environ.clear()
+    os.environ.update({"PATH": gateway.PATH, "HOME": gateway.STATE, "LC_ALL": "C.UTF-8"})
+    try:
+        config = gateway.read_config()
+        report = gateway._report()
+    except gateway.Refusal as e:
+        return {"error": str(e)}
+    found = [vm for vm in report["vms"] if not only or vm["uuid"] in only]
+    with ThreadPoolExecutor(8) as pool:
+        vms = list(pool.map(lambda vm: _look_at(gateway, config, vm), found))
+    key = Path(gateway.STATE, "id_ed25519.pub").read_text().strip()
+    return {"key": key, "problem": report["problem"], "vms": [asdict(vm) for vm in vms]}
+
+
+def _gateway() -> Any:
+    """The installed Gateway as a module, so that nothing here is a second version of it."""
+    sys.dont_write_bytecode = True
+    spec = spec_from_loader("gateway", SourceFileLoader("gateway", PROGRAM))
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    sys.modules["gateway"] = module  # where a dataclass looks for its own module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _look_at(gateway: Any, config: Any, found: dict[str, str]) -> VM:
+    vm = VM(found["uuid"], found["name"])
+    if found["state"] != "running":
+        vm.code = "OFF"
+        return vm
+    try:
+        place = gateway.locate(vm.uuid, config)
+        vm.login, vm.address = place.login, place.address
+        _stop_connections(gateway, vm.uuid)
+        asked = subprocess.run(
+            [PROGRAM],
+            env={**os.environ, "SSH_ORIGINAL_COMMAND": f"run {vm.uuid} true"},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=120,
+        )
+        said = json.loads(asked.stdout.partition("\n")[0])
+        if "error" in said:
+            vm.code, vm.message = said["error"], said["message"]
+        elif asked.returncode:
+            why = asked.stderr.strip() or f"`true` ends with a status of {asked.returncode}"
+            vm.code, vm.message = "NO_COMMANDS", f"{vm.login} can run no command there: {why}"
+        else:
+            vm.passwords = _takes_passwords(gateway.connect(vm.uuid, 0, place))
+    except gateway.Refusal as e:
+        vm.code, vm.message = e.code, e.message
+    except (ValueError, subprocess.TimeoutExpired):
+        vm.code, vm.message = "NO_ANSWER", "the Gateway doesn't say whether it gets in"
+    return vm
+
+
+def _stop_connections(gateway: Any, uuid: str) -> None:
+    """Else a connection that is up would let the Gateway in for minutes after the key is gone. What
+    runs on one goes on."""
+    for path in Path(gateway.STATE, "masters").glob(f"{uuid}.*"):
+        if path.is_socket():
+            # As the Gateway does it: where the connection is stuck, ssh would log in by itself.
+            stop = ["ssh", "-F", "none", "-S", str(path), "-o", "ProxyCommand=false", "-O", "stop"]
+            subprocess.run([*stop, "vm"], stdin=subprocess.DEVNULL, capture_output=True)
+
+
+def _takes_passwords(ssh: list[str]) -> bool:
+    """Logs in once more, where ssh tells with -v what else sshd would take. To ask without a login
+    would count as a refused one, and sshd shuts out an address after two of them."""
+    asked = [*ssh, "-S", "none", "-v", "-T", "--", "vm", "true"]
+    done = subprocess.run(
+        asked, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace"
+    )
+    methods = re.search(r"Authentications that can continue: (\S+)", done.stderr)
+    return methods is not None and bool(
+        {"password", "keyboard-interactive"} & set(methods[1].split(","))
+    )
+
+
+# --- as the user ----------------------------------------------------------------------------------
+
+# Both run in the VM, by `sh -s`, whatever the login's own shell is, and print one word at the end.
+# $key is the box's key, and $blob its middle part, which has no character that grep knows.
+
+ADD = """
+umask 077
+mkdir -p .ssh
+list=$(readlink -f .ssh/authorized_keys)
+if [ -e "$list" ] && grep -q "^[^#]*$blob" "$list"; then echo there; exit; fi
+# After an editor that left the last line without an end, the key would become part of that line.
+if [ -s "$list" ] && [ -n "$(tail -c 1 "$list")" ]; then echo >> "$list"; fi
+printf '%s\\n' "$key" >> "$list"
+if command -v restorecon >/dev/null; then restorecon -R .ssh || :; fi
+echo added
+"""
+
+REMOVE = """
+list=$(readlink -f .ssh/authorized_keys) || list=
+if [ ! -e "$list" ] || ! grep -q "$blob" "$list"; then echo absent; exit; fi
+# Next to the list and then in its place, so that a full disk doesn't cost the other keys.
+rest=$(mktemp "$list.XXXXXX")
+trap 'rm -f "$rest"' EXIT
+cp -p "$list" "$rest"
+grep -v "$blob" "$list" > "$rest" || [ $? -eq 1 ]
+mv -f "$rest" "$list"
+if command -v restorecon >/dev/null; then restorecon -R .ssh || :; fi
+echo removed
+"""
+
+
+def edit(vm: VM, script: str, key: str) -> tuple[str, str]:
+    """Runs the script in the VM, as you, and returns the word that it ends with, or an empty one
+    and why it didn't get there."""
+    options = [
+        # Where the Gateway goes, whatever your own ssh has under the VM's name.
+        f"HostName={vm.address}",
+        f"User={vm.login}",
+        "Port=22",
+        "ProxyJump=none",
+        "ProxyCommand=none",
+        "ControlMaster=no",
+        "ControlPath=none",
+        "BatchMode=yes",
+        "ConnectTimeout=5",
+        # Not checked, as the Gateway doesn't: D_clean_network. What answers gets nothing of yours
+        # but a login: no agent, no forwarded port.
+        "StrictHostKeyChecking=no",
+        "UserKnownHostsFile=/dev/null",
+        "GlobalKnownHostsFile=/dev/null",
+        "ForwardAgent=no",
+        "ForwardX11=no",
+        "ClearAllForwardings=yes",
+        "RemoteCommand=none",
+        "LogLevel=ERROR",
+    ]
+    # By its name, so that a key that your ~/.ssh/config has for it is used.
+    host = vm.name if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", vm.name) else vm.address
+    ssh = ["ssh", "-T", *(word for option in options for word in ("-o", option))]
+    given = f"set -eu\ncd\nkey={shlex.quote(key)}\nblob={shlex.quote(key.split()[1])}\n{script}"
+    try:
+        done = subprocess.run(
+            [*ssh, "--", host, "exec sh -s"],
+            input=given,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        return "", "your own login there doesn't end within 60 seconds"
+    if done.returncode == 0 and (said := done.stdout.split()):
+        return said[-1], ""
+    if done.returncode == 255 and "Permission denied (" in done.stderr:
+        return "", f"you can't log in as {vm.login} without a password"
+    why = done.stderr.strip() or f"it ended with a status of {done.returncode}"
+    return "", f"your own login as {vm.login} failed: {why}"
+
+
+def ask(only: list[str]) -> tuple[str, str, list[VM]]:
+    """What `look` finds as `horda`: the box's key, libvirt's problem, if any, and the VMs."""
+    # From stdin, as `horda` may not read your files, and not as an argument, which sudo would put
+    # into the journal.
+    with open(__file__, "rb") as this:
+        asked = subprocess.run(
+            ["sudo", "-u", "horda", "/usr/bin/python3", "-I", "-", *only],
+            stdin=this,
+            stdout=subprocess.PIPE,
+            cwd="/",
+        )
+    if asked.returncode:
+        die("can't look as the user horda, see above")
+    found = json.loads(asked.stdout)
+    if "error" in found:
+        die(found["error"])
+    return found["key"], found["problem"], [VM(**vm) for vm in found["vms"]]
+
+
+def verdict(vm: VM) -> str:
+    if vm.code == "OK":
+        return "ok" + ("; warning: its sshd takes passwords too" if vm.passwords else "")
+    if vm.code == "OFF":
+        return "doesn't run, skipped"
+    if vm.code == "VM_REFUSED_LOGIN":
+        return f"doesn't take the box's key for {vm.login}"
+    return vm.message
+
+
+def add(vms: list[VM], key: str) -> dict[str, tuple[bool, str]]:
+    """Whether each VM is as it should be, by its name, and what to say of it."""
+    results = {vm.name: (vm.code in ("OK", "OFF"), verdict(vm)) for vm in vms}
+    added = []
+    for vm in vms:
+        if vm.code != "VM_REFUSED_LOGIN":
+            continue
+        say(f"Adding the key to {vm.name}, as {vm.login} at {vm.address}")
+        word, why = edit(vm, ADD, key)
+        if word == "added":
+            added.append(vm.uuid)
+        elif word == "there":
+            why = f"{vm.login} has the key in ~/.ssh/authorized_keys, but sshd doesn't take it"
+        results[vm.name] = (False, why)
+    if added:
+        say("Checking that the Gateway gets in now")
+        for vm in ask(added)[2]:
+            results[vm.name] = (vm.code == "OK", f"key added, {verdict(vm)}")
+    return results
+
+
+def remove(vms: list[VM], key: str) -> dict[str, tuple[bool, str]]:
+    results = {}
+    removed = []
+    for vm in vms:
+        if not vm.address:
+            results[vm.name] = (vm.code == "OFF", verdict(vm))
+            continue
+        say(f"Taking the key out of {vm.name}, as {vm.login} at {vm.address}")
+        word, why = edit(vm, REMOVE, key)
+        if word == "removed":
+            removed.append(vm.uuid)
+        elif word == "absent":
+            why = "has no such key"
+            if vm.code == "OK":
+                why = f"the Gateway gets in, but not by ~/.ssh/authorized_keys of {vm.login}"
+        results[vm.name] = (word == "absent" and vm.code != "OK", why)
+    if removed:
+        say("Checking that the Gateway doesn't get in any more")
+        for vm in ask(removed)[2]:
+            out = vm.code != "OK"
+            results[vm.name] = (out, "key removed" + ("" if out else ", but the Gateway gets in"))
+    return results
+
+
+def say(what: str) -> None:
+    print(f"* {what}", flush=True)
+
+
+def die(why: str) -> NoReturn:
+    sys.exit(f"authorize-vms: {why}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Lets the Gateway into this box's VMs, with your own logins there."
+    )
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--check", action="store_true", help="only look, and change nothing")
+    which.add_argument("--remove", action="store_true", help="take the box's key out of the VMs")
+    options = parser.parse_args()
+    if "SUDO_USER" in os.environ:
+        die("run it as yourself, without sudo: root doesn't have your keys for the VMs")
+    if not os.path.exists(PROGRAM):
+        die("the Gateway isn't on this box yet: sudo ./setup $USER")
+    # `look` goes by the names in it.
+    if not filecmp.cmp(PROGRAM, Path(__file__).with_name("horda-gateway"), shallow=False):
+        die("the box has another Gateway than this folder, so update it first: sudo ./setup $USER")
+
+    say("Looking at the VMs as the Gateway does, for which sudo may ask for your password")
+    key, problem, vms = ask([])
+    if options.remove:
+        results = remove(vms, key)
+    elif options.check:
+        results = {vm.name: (vm.code in ("OK", "OFF"), verdict(vm)) for vm in vms}
+    else:
+        results = add(vms, key)
+
+    print()
+    width = max(map(len, results), default=0)
+    for name, (_, what) in sorted(results.items()):
+        print(f"{name:{width}}  {what}")
+    if problem:
+        print(f"authorize-vms: libvirt has a problem: {problem}", file=sys.stderr)
+    elif not vms:
+        print("This box has no VMs.")
+    return 0 if not problem and all(good for good, _ in results.values()) else 1
+
+
+if __name__ == "__main__":
+    if sys.argv[0] == "-":  # from stdin, by `ask`
+        print(json.dumps(look(sys.argv[1:])))
+        sys.exit()
+    sys.exit(main())

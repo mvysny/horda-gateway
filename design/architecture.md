@@ -99,6 +99,9 @@ A box whose systemd kills what a login leaves behind would end it with the login
 | `/var/lib/horda/masters/<uuid>.<n>.lock` | held while connection `n` is checked or made; says where it goes and why it failed last | the Gateway |
 | `/var/lib/horda/masters/<uuid>.place<n>` | held by the `run` that has place `n` | the Gateway |
 
+In each VM there is one thing: the box's public key, in `~/.ssh/authorized_keys` of the VM's login. Who
+writes it is `authorize-vms`, or the admin by hand.
+
 All in `masters` may be deleted while no connection is up: the next request makes it anew.
 
 ## Where to start reading

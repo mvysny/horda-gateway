@@ -39,6 +39,21 @@ first. That file also turns off sshd's other sources of keys, a command or a cer
 the box's, so the list is all there is. `setup` leaves alone a user `horda` who was there before,
 since tying down that account would lock somebody out.
 
+## D_authorize_vms — Why does the admin's own login put the box's key into the VMs, and why apart from `setup`?
+
+By hand it is one edit for each VM, and again for each new one. Something has to get into a VM first,
+and the admin's own ssh does already; a box whose admin has no such login has nothing to stand on.
+Why not in `setup`: that is root, who has neither the admin's keys nor their agent, and it is needed
+again for each new VM, when nothing else is to be set up. Why not in the Gateway: it would be more in
+the one file that is as good as root, and a Client could ask for it. Why not `ssh-copy-id`: it goes
+where the admin's ssh finds the name, not where the Gateway goes, and can't take the key out again.
+
+The check is the installed Gateway's own login, so it also finds a network that isn't clean or a wrong
+login in the settings. It ends the connections that are up first, as those outlive the key.
+
+A VM whose sshd takes passwords is named and not refused: the Gateway never uses one, so such a VM is
+as safe with it as without. How sshd is asked for that costs no refused login (`R_sshd_logins`).
+
 ## D_clean_network — Why look at the network's filters at each request, rather than check a VM's key?
 
 On libvirt's default network any VM with root can take another's address and answer there

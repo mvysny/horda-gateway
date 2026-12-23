@@ -165,7 +165,8 @@ if command -v restorecon >/dev/null; then
 fi
 
 echo
-echo "The Gateway is set up. Put this line into ~/.ssh/authorized_keys of $login in each VM:"
+echo "The Gateway is set up. Now let it into your VMs, as yourself and without sudo: ./authorize-vms"
+echo "Or put this line into ~/.ssh/authorized_keys of $login in each VM by hand:"
 echo
 cat "$STATE/id_ed25519.pub"
 echo

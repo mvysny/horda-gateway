@@ -39,6 +39,9 @@ LAN, from every computer there. That is for the VM's own firewall and logins.
 - VMs with an sshd each, on a network where no VM can pose as another: every port of the VMs' bridge
   has libvirt's `clean-traffic` filter with an `IP`. A VM elsewhere is refused, with the reason,
   unless you allow it, see "Settings".
+- Your own ssh login to each VM from the box, with a key and without a password: that is how the
+  box's key gets into them. Keys on another computer do, with `ssh -A` to the box. Better let the VMs'
+  sshd take no passwords at all (`PasswordAuthentication no`).
 - Tailscale's own ssh server off (`tailscale set --ssh=false`): it would let `horda` past the
   Gateway. The setup looks for it.
 
@@ -49,6 +52,7 @@ box, in a checkout of this repository:
 
 ```
 sudo ./setup $USER
+./authorize-vms
 ```
 
 `$USER` is the user that the Gateway logs in as in the VMs. This takes it that yours has the same name
@@ -56,10 +60,10 @@ there as on the box; if not, put the VMs' one in its place, here and below. A si
 user goes into the settings, see "Settings".
 
 The setup makes the user `horda`, the box's own key for its VMs, `/etc/horda-gateway.toml` and a file
-of sshd's, and asks sshd whether that file holds. It prints each step, and at the end two things:
+of sshd's, and asks sshd whether that file holds. It prints each step, and at the end the fingerprint
+of the box's sshd, to compare with the one that Horda shows later.
 
-- the box's public key: put it into `~/.ssh/authorized_keys` of that user in each VM;
-- the fingerprint of the box's sshd, to compare with the one that Horda shows later.
+`authorize-vms` then lets the Gateway into the VMs that run, see "Let the Gateway into the VMs".
 
 Nobody can log in as `horda` yet. The next two sections let a Client in.
 
@@ -103,8 +107,31 @@ keys alone. Then compare the fingerprint that Horda shows with the one that the 
 
 ## Administering the Gateway
 
-It is done in two files on the box, which only root can change: the list of Clients and the settings.
-They are read at each login and each request, so there is nothing to reload.
+The list of Clients and the settings are two files on the box, which only root can change. They are
+read at each login and each request, so there is nothing to reload.
+
+### Let the Gateway into the VMs
+
+A VM takes one key, its box's, however many Clients there are. Run this after the install and again
+for each new VM, as yourself, without sudo:
+
+```
+./authorize-vms
+```
+
+It looks at each VM as the Gateway does, for which sudo may ask for your password. Where only the key
+is missing, it logs in as you, adds it to `~/.ssh/authorized_keys` and looks again. At the end it has
+a line for each VM:
+
+```
+build  doesn't run, skipped
+old    you can't log in as alice without a password
+phone  ok; warning: its sshd takes passwords too
+web    key added, ok
+```
+
+It starts no VM and never asks for a VM's password. `./authorize-vms --check` only looks and changes
+nothing; its status is 1 if the Gateway doesn't get into a VM that runs.
 
 ### Let in one more Client
 
@@ -163,6 +190,14 @@ login = "fedora"
 ```
 
 ### Remove it
+
+First take the box's key out of the VMs, which have to run for that:
+
+```
+./authorize-vms --remove
+```
+
+Then the rest:
 
 ```
 sudo rm /etc/ssh/sshd_config.d/10-horda-gateway.conf /etc/ssh/horda_authorized_keys

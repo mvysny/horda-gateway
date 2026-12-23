@@ -6,7 +6,8 @@ pythonpath = ["tests"]
 
 [tool.mypy]
 strict = true
-files = ["horda-gateway", "tests/box.py"]
+files = ["horda-gateway", "authorize-vms", "tests/box.py"]
+scripts_are_modules = true
 
 [tool.ruff]
 line-length = 100

@@ -44,6 +44,7 @@ Every fact lives in exactly one of these; the others link to it.
 
 - `horda-gateway` — the Gateway.
 - `setup` — puts it on a box, as root: the user, sshd's file, the keys, the config.
+- `authorize-vms` — puts the box's key into the VMs with the admin's own logins, and checks that the Gateway gets in; loads the installed Gateway as a module, so its names are an interface.
 - `tests/bin/client` — a Client for trying it by hand.
 - `tests/` — pytest: a real sshd as the VM, stand-ins for `virsh` and `ip`. Horda's own tests import `box.py` from here, so its names are an interface.
 
@@ -61,7 +62,7 @@ Every fact lives in exactly one of these; the others link to it.
 - `tests/bin/check` — the gate: pytest, mypy, shellcheck, ruff, the doc tripwires; Ubuntu has no ruff. CI runs it on Fedora and Ubuntu (`.github/workflows/ci.yml`).
 - `python3 -m pytest -k hung_up` — only the tests whose name matches.
 - `sudo ./setup LOGIN ['KEY']` — on a throwaway box only, never on a computer of anybody's (`design/testing.md`).
-- `ruff format . horda-gateway` — format the code.
+- `ruff format . horda-gateway authorize-vms` — format the code.
 
 ## Maintenance of this file
 
