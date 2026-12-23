@@ -2,12 +2,13 @@
 # Puts the Gateway on this box, or adds the key of one more Client to it. Run it with sudo, from the
 # folder that has horda-gateway:
 #
-#     sudo ./setup LOGIN 'KEY'
+#     sudo ./setup LOGIN ['KEY']
 #
-# LOGIN is the user that the Gateway logs in as in the VMs, and KEY the Client's public key, one line.
-# It makes the user `horda`, whom sshd ties to the Gateway, the box's own key for its VMs, and
-# /etc/horda-gateway.toml, which it leaves alone if it is there. It prints each step before it does it,
-# and at the end what is left to do.
+# LOGIN is the user that the Gateway logs in as in the VMs, and KEY a Client's public key, one line.
+# Without a KEY it adds no Client, so a box can be set up before there is one. It makes the user
+# `horda`, whom sshd ties to the Gateway, the box's own key for its VMs, and /etc/horda-gateway.toml,
+# which it leaves alone if it is there. It prints each step before it does it, and at the end what is
+# left to do.
 set -eu
 LC_ALL=C
 export LC_ALL
@@ -21,19 +22,24 @@ STATE=/var/lib/horda
 die() { echo "setup: $*" >&2; exit 1; }
 say() { printf '* %s\n' "$*"; }
 
-[ $# -eq 2 ] || die "usage: sudo ./setup LOGIN 'KEY'"
-login=$1 key=$2
+[ $# -eq 1 ] || [ $# -eq 2 ] || die "usage: sudo ./setup LOGIN ['KEY']"
+login=$1
 from=$(dirname "$0")
 [ "$(id -u)" -eq 0 ] || die "needs root: run it with sudo"
-say "Checking the login, the key and what this box has"
+say "Checking what was given and what this box has"
 # Neither with grep, which looks at each line, nor with echo, which may make two lines of one.
 case $login in
     ''|[!A-Za-z0-9_]*|*[!A-Za-z0-9_.-]*) die "'$login' is not a user's name" ;;
 esac
-[ "$(printf '%s\n' "$key" | wc -l)" -eq 1 ] || die "the key has to be one line"
-# No options before it: they would be the box's rules, set by whoever sent the key.
-printf '%s\n' "$key" | grep -Eq '^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+ [A-Za-z0-9+/=]+( |$)' || die "that is no public key"
-fingerprint=$(printf '%s\n' "$key" | ssh-keygen -l -f -) || die "that is no public key"
+# An empty key is a wrong one, not none: whatever should have printed it has failed.
+if [ $# -eq 2 ]; then
+    key=$2
+    [ "$(printf '%s\n' "$key" | wc -l)" -eq 1 ] || die "the key has to be one line"
+    # No options before it: they would be the box's rules, set by whoever sent the key.
+    printf '%s\n' "$key" | grep -Eq '^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+ [A-Za-z0-9+/=]+( |$)' ||
+        die "that is no public key"
+    fingerprint=$(printf '%s\n' "$key" | ssh-keygen -l -f -) || die "that is no public key"
+fi
 for each in virsh ip python3 ssh sshd ssh-keygen; do
     command -v "$each" >/dev/null || die "this box has no $each"
 done
@@ -145,7 +151,9 @@ touch "$KEYS"
 chmod 644 "$KEYS"
 # After an editor that left the last line without an end, the key would become part of that line.
 if [ -n "$(tail -c 1 "$KEYS")" ]; then echo >> "$KEYS"; fi
-if grep -Fqxe "$key" "$KEYS"; then
+if [ $# -eq 1 ]; then
+    say "No Client's key was given: $KEYS stays as it is"
+elif grep -Fqxe "$key" "$KEYS"; then
     say "The Client's key is in $KEYS already: $fingerprint"
 else
     say "Adding the Client's key to $KEYS: $fingerprint"
@@ -161,7 +169,7 @@ echo "The Gateway is set up. Put this line into ~/.ssh/authorized_keys of $login
 echo
 cat "$STATE/id_ed25519.pub"
 echo
-echo "When Horda asks about this box's key, it has to be this one:"
+echo "When a Client, such as Horda, asks about this box's key, it has to be this one:"
 echo
 # The first kind that sshd has here, in the order in which Horda picks the one it shows.
 for kind in ed25519 ecdsa rsa; do
@@ -170,3 +178,8 @@ for kind in ed25519 ecdsa rsa; do
         break
     fi
 done
+if ! grep -q '^[^#]' "$KEYS"; then
+    echo
+    echo "No Client can log in yet. To let one in, run this again with its key: sudo ./setup LOGIN 'KEY'"
+    echo "README.md has how to try the box by hand, with a Client that comes with the Gateway."
+fi

@@ -60,7 +60,7 @@ Every fact lives in exactly one of these; the others link to it.
 
 - `tests/bin/check` — the gate: pytest, mypy, shellcheck, ruff, the doc tripwires; Ubuntu has no ruff. CI runs it on Fedora and Ubuntu (`.github/workflows/ci.yml`).
 - `python3 -m pytest -k hung_up` — only the tests whose name matches.
-- `sudo ./setup LOGIN 'KEY'` — on a throwaway box only, never on a computer of anybody's (`design/testing.md`).
+- `sudo ./setup LOGIN ['KEY']` — on a throwaway box only, never on a computer of anybody's (`design/testing.md`).
 - `ruff format . horda-gateway` — format the code.
 
 ## Maintenance of this file

@@ -43,19 +43,58 @@ LAN, from every computer there. That is for the VM's own firewall and logins.
 
 ## Install
 
-On the box, in a checkout of this repository:
+The Gateway needs no Client to be installed, so set it up and try it before you install Horda. On the
+box, in a checkout of this repository:
+
+```
+sudo ./setup LOGIN
+```
+
+`LOGIN` is your user in the VMs. The setup makes the user `horda`, the box's own key for its VMs,
+`/etc/horda-gateway.toml` and a file of sshd's, and asks sshd whether that file holds. It prints each
+step, and at the end two things:
+
+- the box's public key: put it into `~/.ssh/authorized_keys` of `LOGIN` in each VM;
+- the fingerprint of the box's sshd, to compare with the one that Horda shows later.
+
+Nobody can log in as `horda` yet. The next two sections let a Client in.
+
+## Try it by hand
+
+`tests/bin/client` is a Client that asks a box as Horda does, with a key and a list of boxes' keys of
+its own. It is for testing, and runs in a checkout, on the box itself or on any computer that reaches
+it. On the box, let it in and ask for a report, then run something in a VM, here in `web`:
+
+```
+sudo ./setup LOGIN "$(tests/bin/client key)"
+tests/bin/client localhost report                # until Ctrl+C
+tests/bin/client localhost run web 'echo hello'
+```
+
+If both answer, the box works, and what is left is Horda's. From another computer, `tests/bin/client
+key` prints the key to give to the setup on the box, and the box's name goes in the place of
+`localhost`.
+
+With `-q` it stands in for ssh, so that other programs reach a VM through the box:
+
+```
+ssh -o ProxyCommand='tests/bin/client -q tower port web 22' web
+sftp -D 'tests/bin/client -q tower run web /usr/libexec/openssh/sftp-server'
+```
+
+`tests/bin/client` alone shows all that it can do. Its key lets it in for good: once you are done with
+it, see "Shut a Client out".
+
+## Let Horda in
+
+Horda shows its public key as you add a box, in a command to run there:
 
 ```
 sudo ./setup LOGIN 'KEY'
 ```
 
-`LOGIN` is your user in the VMs, and `KEY` the Client's public key, which Horda shows as you add a
-box. The setup makes the user `horda`, the box's own key for its VMs, `/etc/horda-gateway.toml` and
-a file of sshd's, and asks sshd whether that file holds. It prints each step, and at the end two
-things:
-
-- the box's public key, for `~/.ssh/authorized_keys` of `LOGIN` in each VM;
-- the fingerprint of the box's sshd, to compare with the one that Horda shows.
+On a box that has the Gateway already, this only adds the key and leaves the settings and the other
+keys alone. Then compare the fingerprint that Horda shows with the one that the setup prints.
 
 ## Administering the Gateway
 
@@ -93,12 +132,12 @@ Starts, shutdowns and refusals are in the journal: `journalctl -t horda-gateway`
 
 ### Update it
 
-In a newer checkout, read what changes, then run the setup again with a `LOGIN` and a `KEY` that it
-has already. It leaves the settings and the other keys alone.
+In a newer checkout, read what changes, then run the setup again. It leaves the settings and the keys
+alone.
 
 ```
 diff /usr/local/bin/horda-gateway horda-gateway
-sudo ./setup LOGIN 'KEY'
+sudo ./setup LOGIN
 ```
 
 ### Settings
@@ -128,26 +167,6 @@ sudo rm -r /var/lib/horda /etc/horda-gateway.toml /usr/local/bin/horda-gateway
 ```
 
 In this order: without sshd's file, a key still in the list would be nobody's login.
-
-## Try it by hand
-
-`tests/bin/client` asks a box as Horda does, with a key and a list of boxes' keys of its own. It
-is for testing, runs in a checkout on any computer that reaches the box, and isn't installed anywhere:
-
-```
-tests/bin/client key                             # for the setup
-tests/bin/client tower report
-tests/bin/client tower run web 'echo hello'
-```
-
-With `-q` it stands in for ssh, so that other programs reach a VM through the box:
-
-```
-ssh -o ProxyCommand='tests/bin/client -q tower port web 22' web
-sftp -D 'tests/bin/client -q tower run web /usr/libexec/openssh/sftp-server'
-```
-
-`tests/bin/client` alone shows all that it can do.
 
 What a Client may ask and what it hears is in [design/protocol.md](design/protocol.md).
 

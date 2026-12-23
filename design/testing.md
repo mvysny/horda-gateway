@@ -37,8 +37,9 @@ run the setup with `tests/bin/client key`'s line, and put the key that it prints
   is left on the box.
 - **A connection that was killed:** `SIGKILL` for the ssh of `horda`; three more requests share one
   new connection and print nothing of ssh's.
-- **`setup`,** on Ubuntu too, whose `sh` is dash: with only `ssh.socket` up, a second time with
-  another key, with an `AuthorizedKeysCommand` for the whole box, with a list whose last line has no
-  end, with a login and a key of two lines, with a user `horda` of somebody else's.
+- **`setup`,** on Ubuntu too, whose `sh` is dash: with only `ssh.socket` up, without a key, a
+  second time with one and a third without, with an empty key, with an `AuthorizedKeysCommand` for
+  the whole box, with a list whose last line has no end, with a login and a key of two lines, with a
+  user `horda` of somebody else's.
 - **SELinux:** `ausearch --input-logs -m avc -ts today` finds nothing. Without `--input-logs` it reads
   stdin, and waits for ever over ssh.
