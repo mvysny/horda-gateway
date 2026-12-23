@@ -5,83 +5,136 @@ Normative: the script and every Client conform to it. Why it is so is in `decisi
 
 ---
 
-## A request
+## Every request
 
-A Client logs in to the box's sshd as `horda`, and ssh's command is the request:
+A Client logs in to the box's sshd as `horda`, and ssh's command is the request. There are five:
+`report`, `start`, `shutdown`, `run` and `port`.
 
-| Request | On stdout |
-|---|---|
-| `report` | a stream: one report at once, then another every two seconds or so, until the Client hangs up; the Client asks only once |
-| `start <uuid>` | one object; a VM that runs already is no error |
-| `shutdown <uuid>` | one object, once the VM is asked, not once it is off; one that is off is no error |
-| `run <uuid> <command>` | one object, then what the command prints |
-| `port <uuid> <port>` | one object, then the bytes of that port of the VM's own localhost |
-
-- A UUID is in lower case, as `virsh` prints it, and one space is between the words. A port is a
-  number from 1 to 65535 with no zero before it. Everything after the UUID of a `run` is the
-  command, also a second line.
+- One space is between the words. A UUID is in lower case, as `virsh` prints it.
 - No request has an address in it: the Gateway finds the VM by its UUID.
+- What the Gateway says itself is JSON on stdout, one object to a line. The report below is broken
+  into more lines only to be easier to read.
+- **Instead of the answer to any request there may be an error,** and then the exit status is 1:
 
-## An answer
+  ```
+  {"error": "NO_SUCH_VM", "message": "this box has no VM 6f1c…"}
+  ```
 
-What the Gateway says itself is JSON, one object to a line, on stdout:
-
-```
-{"ok": true}
-{"error": "NETWORK_NOT_CLEAN", "message": "another VM could pose as web: phone has no clean-traffic filter"}
-{"version": 1, "vms": [{"uuid": "…", "name": "web", "state": "running", "cpu_time": 81230000000}],
- "problem": "", "cores": 8, "cpu_busy": 5120, "cpu_total": 90210,
- "memory_used": …, "memory_total": …, "uptime": …}
-```
-
-(The last is one line too.)
-
-- **The exit status is 0 for OK,** and 1 for an error of the Gateway's.
-- **An error** has a code, a constant that a Client may act on, and a message for the user. A code
-  that a Client doesn't know is an error like any other, with its message.
+  `error` is a constant that a Client may act on, and `message` is for the user. The codes are in the
+  appendix. If the Client asked for a terminal, an error is its message alone, as plain text.
 - A Client ignores keys that it doesn't know, so new ones don't change the version.
 
-| Code | When |
-|---|---|
-| `BAD_REQUEST` | none of the five |
-| `NO_SUCH_VM`, `VM_NOT_RUNNING` | |
-| `NETWORK_NOT_CLEAN` | another VM could pose as this one, and the config doesn't allow that |
-| `VM_UNREACHABLE` | it doesn't answer ssh, or doesn't finish a login; it may still be booting, so a Client may try again |
-| `VM_REFUSED_LOGIN` | it doesn't take the box's key; the message has the key |
-| `TOO_MANY` | 400 commands run in the VM already |
-| `LIBVIRT_ERROR` | `virsh` fails or doesn't answer |
-| `CONFIG_ERROR` | `/etc/horda-gateway.toml` is missing or wrong |
-| `INTERNAL_ERROR` | a bug of the Gateway's |
+## `report`
 
-## A report
+The box and its VMs. The answer is a stream: one report at once, then another every two seconds or
+so, until the Client hangs up. The Client asks only once. Each report is one line:
 
+```
+{"version": 1,
+ "vms": [{"uuid": "6f1c…", "name": "web", "state": "running", "cpu_time": 81230000000},
+         {"uuid": "a27e…", "name": "phone", "state": "off"}],
+ "problem": "",
+ "cores": 8, "cpu_busy": 5120, "cpu_total": 90210,
+ "memory_used": 3025674240, "memory_total": 6615867392,
+ "uptime": 28899.89}
+```
+
+- `version`: the protocol's. No other answer has it.
 - `vms`: each VM's `uuid`, `name`, `state`, which is `running`, `off` or `other`, and, of one that
   runs, `cpu_time` in nanoseconds since it started.
-- `problem`: what `virsh` complained about, or empty. The rest of the report is there all the same.
+- `problem`: what `virsh` complained about, or empty. The rest of the report is there all the same,
+  but `vms` may be empty or lack some.
 - `cpu_busy` and `cpu_total`: the box's ticks since it booted, over all its `cores`. Two reports give
   the load between them.
 - `memory_used` and `memory_total` in bytes; `uptime` in seconds, as `virsh` answered.
 
-## A `run`
+An error may come first or after any report, and ends the stream: `LIBVIRT_ERROR` if `virsh` doesn't
+answer at all.
 
-- **The first line on stdout is the Gateway's;** it comes once the connection to the VM is up. After
-  an OK, stdout, stderr and the exit status are the command's, or ssh's with 255.
-- **With a terminal there is no such line,** and an error is its message, as plain text.
+## `start <uuid>`
+
+Starts the VM. The answer, once `virsh` has started it, which is before the VM has booted:
+
+```
+{"ok": true}
+```
+
+The exit status is 0. A VM that runs already is no error. Errors: `NO_SUCH_VM`, `LIBVIRT_ERROR`.
+
+## `shutdown <uuid>`
+
+Asks the VM to shut down. The answer, once it is asked, not once it is off:
+
+```
+{"ok": true}
+```
+
+The exit status is 0. A VM that is off is no error. Whether it went off is in the reports. Errors:
+`NO_SUCH_VM`, `LIBVIRT_ERROR`.
+
+## `run <uuid> <command>`
+
+Runs a command in the VM. Everything after the UUID and a space is the command, also a second line.
+The answer to `run 6f1c… uname -n`, once the connection to the VM is up:
+
+```
+{"ok": true}
+web
+```
+
+- **The first line on stdout is the Gateway's,** and all after it the VM's. After an OK, stdout,
+  stderr and the exit status are the command's, or ssh's with 255. So a status of 1 is an error of
+  the Gateway's only if the first line says so.
+- **With a terminal there is no such line:** stdout is the command's from the start.
 - **The VM's login shell runs the command,** and may be fish: what needs more than a plain command
   goes into `sh -c`.
 - **Files are a `run` of the VM's `sftp-server`,** and need no request of their own.
 - **When the Client hangs up, the Gateway leaves;** the command may go on in the VM, as after any ssh
   without a terminal.
 
-## A `port`
+Errors: `NO_SUCH_VM`, `VM_NOT_RUNNING`, `NETWORK_NOT_CLEAN`, `VM_UNREACHABLE`, `VM_REFUSED_LOGIN`,
+`TOO_MANY`, `LIBVIRT_ERROR`.
 
+## `port <uuid> <port>`
+
+Connects to a port of the VM's own localhost, a number from 1 to 65535 with no zero before it. The
+answer to `port 6f1c… 22`, once the connection to the VM is up:
+
+```
+{"ok": true}
+SSH-2.0-OpenSSH_10.5
+```
+
+- **The first line on stdout is the Gateway's.** After an OK, stdout and stdin are the port's, any
+  bytes.
 - It goes to `localhost`, by that name: the VM's sshd tries each address that the VM has for it, so
   it also reaches a program that listens at `::1` alone.
-- After an OK, stdout and stdin are the port's. If nothing listens there, the connection ends at once
-  with ssh's 255: the VM was reached.
+- If nothing listens there, an OK comes all the same, as the VM was reached, and the connection ends
+  at once with ssh's 255.
+
+Errors: `NO_SUCH_VM`, `VM_NOT_RUNNING`, `NETWORK_NOT_CLEAN`, `VM_UNREACHABLE`, `VM_REFUSED_LOGIN`,
+`LIBVIRT_ERROR`.
 
 ## What a Client should do
 
 - **Share one connection to the box,** as an ssh master does: sshd limits the logins at once.
 - **Not come again by itself after the box refused its key:** sshd shuts out the address that does,
   see `R_sshd_logins`.
+
+## Appendix: the errors
+
+A code that a Client doesn't know is an error like any other, with its message. The first three may
+come from any request, so the commands above don't name them.
+
+| Code | When |
+|---|---|
+| `BAD_REQUEST` | it is none of the five, or its UUID or port isn't written as above |
+| `CONFIG_ERROR` | `/etc/horda-gateway.toml` is missing or wrong |
+| `INTERNAL_ERROR` | a bug of the Gateway's |
+| `LIBVIRT_ERROR` | `virsh` fails or doesn't answer |
+| `NO_SUCH_VM` | the box has no VM with this UUID |
+| `VM_NOT_RUNNING` | the VM is off, paused or in another such state, which the message names |
+| `NETWORK_NOT_CLEAN` | another VM could pose as this one, and the config doesn't allow that |
+| `VM_UNREACHABLE` | it has no address yet, doesn't answer ssh, or doesn't finish a login; it may still be booting, so a Client may try again |
+| `VM_REFUSED_LOGIN` | it doesn't take the box's key; the message has the key |
+| `TOO_MANY` | 400 commands run in the VM already |
