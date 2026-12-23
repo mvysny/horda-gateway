@@ -136,6 +136,18 @@ def test_a_virsh_that_hangs(box: Box) -> None:
     assert (asked.returncode, last["error"], last["message"]) == (1, *said)
 
 
+def test_a_box_without_virsh(box: Box) -> None:
+    (box.bin / "virsh").unlink()
+    # This computer may have a real one.
+    program = box.program.read_text()
+    path = f'PATH = "{box.bin}:/usr/bin:/usr/sbin"'
+    assert program.count(path) == 1
+    box.program.write_text(program.replace(path, f'PATH = "{box.bin}"'))
+    code, message = box.refusal(f"start {WEB}")
+    assert code == "LIBVIRT_ERROR"
+    assert message.startswith("virsh doesn't start: ") and "No such file" in message
+
+
 def test_a_vm_is_started_and_shut_down_once(box: Box) -> None:
     for action, once in (("shutdown", f"shutdown {WEB}"), ("start", f"start {WEB}")):
         for _ in range(2):
