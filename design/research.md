@@ -1,0 +1,53 @@
+# Research — what the Gateway stands on: OpenSSH, libvirt and `virsh`, Tailscale
+
+What the things we don't own actually do. About *them*, never us: a sentence starting "we chose"
+is a `D_`. `## R_<slug> — <title>`, one claim per bullet, one provenance marker per claim —
+**[docs]**, **[src]**, **[verified <date>, <version>]**, **[unverified]** (a hypothesis; a design
+built on it says so). Cite by slug, `R_<slug>`, never by position; `grep '^## R_' design/research.md`
+is the index. When you have written an entry, re-read it against the one above for consistency; a
+marker already says where a claim came from, so the prose doesn't repeat it.
+
+---
+
+## R_ssh_master — What do an ssh master and its clients do when something goes wrong?
+
+- A master started with `-M -S` where a socket was left behind connects all the same, but listens nowhere; with `-f -N` it then runs until it is killed, whatever `ControlPersist` says. **[verified 2026-12-23, OpenSSH 10.5p1]**
+- A client that finds such a socket connects by itself, and prints `Control socket connect(…): Connection refused`, also with `LogLevel=ERROR`. **[verified 2026-12-23, same]**
+- A client given `ControlMaster=no` and a socket that isn't there connects by itself, and says nothing. **[verified 2026-12-15, OpenSSH 10.2p1]**
+- `ConnectTimeout` covers the connection and the server's greeting, not the login: a VM whose PAM slept for 35 s held ssh that long with `ConnectTimeout=5`. **[verified 2026-12-23, OpenSSH 10.5p1]**
+- `ssh -O stop` takes the socket away and lets what runs on the connection go on; the master ends with the last of it. **[verified 2026-12-23, same, for the first half; docs, ssh(1)]**
+- What comes after `--` and the host is the command, also where it starts with `-o`. **[verified 2026-12-23, same]**
+
+## R_sshd_logins — How many sessions and logins does sshd take, and what does it do after a refused one?
+
+- `MaxSessions 10` and `MaxStartups 10:30:100` are the defaults of Fedora 45 and Ubuntu 26.04. **[verified 2026-12-15, OpenSSH 10.5p1 and 10.2p1]**
+- A session without a terminal counts until its command ends, also after the client hung up: after 12 silent commands whose clients were gone, each new session got `Session open refused by peer`. **[verified 2026-12-23, OpenSSH 10.5p1 and 10.2p1]**
+- A forwarded port is no session, and doesn't count. **[docs, sshd_config(5)]**
+- After refused logins sshd shuts out the address they came from for a while, 20 s after two (`PerSourcePenalties`), other users' logins from there too. **[verified 2026-12-15, OpenSSH 10.2p1]**
+- A client that stops without closing its connection stays logged in, with what it runs, as `ClientAliveInterval` is 0 by default. With 15 and a `ClientAliveCountMax` of 4 it was gone within 90 s. **[verified 2026-12-23, OpenSSH 10.5p1]**
+
+## R_sshd_config — How do sshd's files apply, and how do Fedora and Ubuntu start it?
+
+- `sshd -T -C user=…` prints what holds for a user, also one who doesn't exist yet. OpenSSH 10.5 prints the keywords as its manual has them, 10.2 in lower case. **[verified 2026-12-23, OpenSSH 10.5p1 and 10.2p1]**
+- With `DisableForwarding yes`, `-W`, `-L` to a port or a unix socket, `-D`, `-R` and `-w` all fail, also on a shared connection; `ForceCommand` takes SFTP's place too. **[verified 2026-12-23, OpenSSH 10.5p1]**
+- Ubuntu starts sshd at the first connection, by `ssh.socket`. Before that `/run/sshd` isn't there, and `sshd -t` fails with `Missing privilege separation directory`. **[verified 2026-12-23, Ubuntu 26.04]**
+
+## R_tailscale_ssh — What does Tailscale's own ssh server do to sshd?
+
+- Where it is on, it takes port 22 of the Tailscale address, and neither sshd's files nor its lists of keys count there. **[docs, tailscale.com/docs/features/tailscale-ssh, 2026-12-23]**
+
+## R_libvirt_spoofing — Can a VM take another VM's address on libvirt's network, and what does `clean-traffic` stop?
+
+Horda's `design/research.md` has the whole of it, under the same slug.
+
+- On the network `default` without a filter, a VM that takes another's address gets the box's ssh: four of five logins landed on it. With `clean-traffic` and an `IP` it got none. **[verified 2026-12-23, libvirt 12.6.0, Fedora 45]**
+- Without an `IP`, the filter takes the first address that the VM sends from, another VM's too. **[verified 2026-12-15, libvirt 12.0.0]**
+- libvirt takes the same `IP` on two ports, and then either VM may use it. **[verified 2026-12-15, same]**
+- `clean-traffic` doesn't look inside a DHCP request, so a VM can get a lease under another's MAC. **[unverified]**
+- A neighbour that starts or stops is no moment without a filter: 78 requests to a VM, while the other was destroyed and started three times, all found the network clean. **[verified 2026-12-23, libvirt 12.6.0]**
+
+## R_virsh — What does `virsh` print, and what does it take?
+
+- One `virsh` runs several commands, `'one; two'`, goes on after one that fails and has the status of the last. **[verified 2026-12-23, libvirt 12.6.0]**
+- With `-q`, its own `echo` ends no line. **[verified 2026-12-23, same]**
+- A VM that is off has no port on the bridge. **[verified 2026-12-23, same]**

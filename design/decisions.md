@@ -1,0 +1,87 @@
+# Decisions
+
+Why the Gateway is the way it is and not otherwise — FAQ-shaped: each entry is a question and
+its current answer. Rewrite the answer when it changes; delete the entry when nobody asks any
+more. An entry is earned by what it would cost to reverse, or by research the next person would
+otherwise redo (cited as its `R_`). Not an entry: a name, the testing library, the CI host, a
+version bump — a comment at the site of the choice, or nothing; nothing about `design/` itself.
+Cite by slug, `D_<slug>`, never by position; `grep '^## D_' design/decisions.md` is the index. An
+entry is as long as its question needs: every road not taken keeps all of its losing reasons. When
+you have written an entry, re-read it against the one above for consistency, and open the doc
+comments it touches and delete what they already say.
+
+---
+
+## D_script_of_sshd — Why a script that sshd runs, rather than a daemon, or a login of the user's own?
+
+Horda used to log in to a box as its user, who may do anything there, and it sends commands such as
+`rm -rf` to VMs. The threat is above all its own bugs, more than a Horda that a page or a terminal
+took over: sent to the box by mistake, the Gateway refuses it. Why not a daemon over HTTPS: it would
+do the same five things, but the login, the certificates, the terminals and many streams at once
+would be ours to write, on the network and with a right as good as root's, and sshd has them all. It
+would be worth it for a Client in a plain browser or on a phone. Why not Cockpit: a login there is a
+whole session, with a terminal and files, so it holds nothing back. Why not a Gateway that only
+connects, with the Client's own login to each VM inside: it holds the Client to a few commands just
+as well, but leaves a key of every computer in every VM. As it is, a VM accepts one key, its box's,
+and a new computer is one line on each box. The box may read the traffic to its VMs, as it has their
+disks and memory anyway.
+
+## D_forced_user — Why a user of its own that sshd ties down, rather than `command=` before a key?
+
+`Match User horda` with a `ForceCommand` holds the account, so whichever key gets in, the Gateway is
+what runs. With `command=` before one key of the user's own `authorized_keys`, one wrong option of
+ssh's would offer another key and get a shell, and nobody would notice. The script, its config,
+sshd's file and the list of keys are root's, so `horda` can't change them. `horda` has to be in the
+group `libvirt`, so the script is the wall; an account of its own keeps smaller mistakes away from
+the user's files and from `sudo`. `setup` writes sshd's file before it makes the user, who so never
+exists without it, and asks `sshd -T` whether the file holds, as another file of sshd's may come
+first. It leaves alone a user `horda` who was there before, since tying down that account would lock
+somebody out.
+
+## D_clean_network — Why look at the network's filters at each request, rather than check a VM's key?
+
+On libvirt's default network any VM with root can take another's address and answer there
+(`R_libvirt_spoofing`). Checking the VM's key would catch that, but it costs an acceptance per VM and
+another after each reinstall, which nobody compares with the VM's own screen. So the Gateway takes
+only a VM on a bridge whose every port has `clean-traffic` with an `IP`, where no other port has the
+VM's, and it dials that `IP`, never the lease, which another VM may have asked for. There only the VM
+can answer, and its key needn't be checked. The ports change only by what the box's admin does, never
+by what a VM does, so a check at each request holds. Why also for a connection that is up: beyond
+the VM's own limit of sessions, ssh connects once more by itself.
+
+A VM elsewhere, as on a bridge to the LAN, is refused. The admin may allow it in the config, for the
+box, as they know the network; a Client isn't asked, since each would have to know it otherwise.
+
+## D_shared_connections — Why share connections to a VM, 8 commands on each, and what keeps one VM from holding everything up?
+
+A login for each terminal is slow, and a VM's sshd drops some beyond ten at once: of 25 terminals
+opened at once, 20 came up. Sharing, all 25 did, and faster. ssh's own master is enough, so no
+service of ours is needed: it outlives the request that made it, and ends when idle. sshd takes ten
+sessions on a connection, so eight `run`s share one, and the next makes another. A place is a lock on
+a file that the request holds, so it is free again however the request ends.
+
+- **One request connects under a lock, the others wait.** With `ControlMaster=auto`, 20 first
+  requests at once got in each other's way, and some failed.
+- **Those who waited share its failure.** Each trying again, the last of ten to a VM that is
+  unreachable waited 42 s for an answer that the first had after 5 s.
+- **A login has 15 s, and a Client that hangs up ends its wait.** ssh's `ConnectTimeout` ends before
+  the login itself, so a VM that stalled there kept each request for ever, also those whose Client
+  had gone.
+- **A connection serves only the login and the address that it was made for.** Else a changed config
+  wouldn't count for as long as anybody used the old one.
+- **A socket left behind is taken away first** (`R_ssh_master`). Else each later request logged in
+  anew, on a connection that nothing ever ended.
+- **When a Client hangs up on a command, its connection takes no more.** What it left running counts
+  against the VM's ten sessions until it ends, and once they are used up, every request logs in alone
+  and ssh complains among the command's own errors. The next request costs one login instead.
+
+sshd asks each Client every 15 s whether it is still there. Without that, a computer that was
+suspended or lost its network kept its commands and their places for hours.
+
+## D_virsh — Why `virsh`, in as few calls as can be, rather than libvirt's binding for Python?
+
+`virsh` is on every box with libvirt, and the binding is one more package, compiled, in a program
+that is meant to be read. Each start of `virsh` takes longer than what it asks for, some 50 ms, so
+one call has several commands, with an `echo` between them that names what comes next. It is parsed in
+the locale C, as `virsh` translates its words. The Client never gets that output, so its wording may
+change without the Client.

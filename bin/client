@@ -1,0 +1,44 @@
+#!/bin/sh
+# A Client for trying the Gateway by hand, without Horda. It shares nothing with it, so what it can
+# do is what the protocol lets any Client do.
+#
+#   bin/client key                     prints its public key, for the setup; makes it the first time
+#   bin/client [-p PORT] BOX REQUEST   asks once, on a connection of its own:
+#                                          bin/client tower report
+#                                          bin/client tower run <uuid> 'echo hello'
+#   bin/client up [-p PORT] BOX        brings the reports; until it ends, all that is asked of that
+#                                      box meanwhile goes through its connection, as Horda does it
+#
+# At a terminal, a `run` has it there. BOX is a host, asked for as `horda`. The first key that a box
+# answers with is kept, and another one refused. Key and boxes are in
+# ${XDG_STATE_HOME:-~/.local/state}/horda-gateway-client.
+set -eu
+state=${XDG_STATE_HOME:-$HOME/.local/state}/horda-gateway-client
+# Short, as a socket's path has room for about a hundred bytes.
+sockets=${XDG_RUNTIME_DIR:-$state}
+usage() { sed -n '2,/^set/{/^set/!s/^# \{0,1\}//p;}' "$0"; exit 2; }
+
+[ $# -gt 0 ] || usage
+mkdir -p "$state"
+chmod 700 "$state"
+[ -e "$state/key" ] || ssh-keygen -q -t ed25519 -N '' -C "client@$(uname -n)" -f "$state/key"
+if [ "$1" = key ]; then exec cat "$state/key.pub"; fi
+up=
+if [ "$1" = up ]; then up=1; shift; fi
+port=22
+if [ "${1:-}" = -p ]; then port=${2:?}; shift 2; fi
+box=${1:-}
+[ -n "$box" ] || usage
+shift
+if [ -n "$up" ]; then
+    set -- -M -o ControlPersist=no -T -l horda -- "$box" report
+else
+    [ $# -gt 0 ] || usage
+    terminal=-T
+    if [ "$1" = run ] && [ -t 0 ]; then terminal=-t; fi
+    set -- -o ControlMaster=no "$terminal" -l horda -- "$box" "$*"
+fi
+exec ssh -F none -e none -p "$port" -S "$sockets/horda-gateway-client-$box.$port" -o "IdentityFile=$state/key" \
+    -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=5 \
+    -o "UserKnownHostsFile=$state/known_boxes" -o GlobalKnownHostsFile=/dev/null \
+    -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR "$@"

@@ -1,0 +1,15 @@
+# No [project] table: the Gateway is one file, which `setup` copies. This only configures the tools.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["horda-gateway", "tests/box.py"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]

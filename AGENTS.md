@@ -1,0 +1,71 @@
+# Horda's Gateway — AGENTS.md
+
+## What this is
+
+The Gateway is a script on a Linux computer that runs virtual machines under libvirt, a *box*. It is
+all that [Horda](https://github.com/mvysny/horda) reaches there: sshd runs it for the user `horda`,
+whatever that login asks for. It reports the box's VMs, starts and shuts them down, runs commands in
+them and passes bytes to their ports, and does nothing else.
+
+## Promises
+
+- **Nothing but the five requests.** Whatever a Client sends, nothing else happens on the box.
+- **No VM poses as another,** unless the box's admin allows it.
+- **Read before it is installed.** One file of Python on the standard library, small enough that the box's admin reads each change to it.
+
+## Design docs
+
+| File | Owns | Loaded |
+|---|---|---|
+| `README.md` | the pitch, what a box needs, install, settings, removal | — |
+| `AGENTS.md` (this) | promises, invariants, the map, conventions, commands | every turn |
+| `design/protocol.md` | what a Client may ask and what it hears; normative | lazy |
+| `design/decisions.md` | why this and not that — `D_` entries, FAQ-shaped | lazy |
+| `design/research.md` | what ssh, sshd, virsh and libvirt's filters actually do — `R_` entries, each claim with provenance | lazy |
+| `design/testing.md` | what only a real box can show, and how to try it there | lazy |
+| doc comments | what one symbol does and why it is shaped so | at the symbol |
+
+Every fact lives in exactly one of these; the others link to it.
+
+## Invariants
+
+- **The script is as good as root on a box.** `horda` is in the group `libvirt`; the owner reads each change to it, so never change it in passing.
+- **A request matches `REQUEST` as a whole or is refused,** with `re.fullmatch`; a check line by line, as `grep -x`'s, lets a second line through.
+- **Of a request, only a UUID and a port number, each checked, get into a command on the box.** The command of a `run` is one argument of ssh's, after `--`.
+- **No shell on the box:** programs start from lists of arguments, `virsh` with commands of the Gateway's own.
+- **The network is checked at each request,** also for a connection that is up. See `D_clean_network`.
+- **The first line of a `run` or a `port` is the Gateway's,** so that a VM can't pass its words off as the Gateway's.
+- **Whatever waits for a VM ends:** when the Client hangs up, and by itself after a time. See `D_shared_connections`.
+- **The journal never gets a command's text,** which may hold a secret.
+
+## Module map
+
+- `horda-gateway` — the Gateway.
+- `setup` — puts it on a box, as root: the user, sshd's file, the keys, the config.
+- `bin/client` — a Client for trying it by hand.
+- `tests/` — pytest: a real sshd as the VM, stand-ins for `virsh` and `ip`. Horda's own tests import `box.py` from here, so its names are an interface.
+
+## Conventions
+
+- **Python 3.11+ on the standard library alone,** `mypy --strict`, type hints everywhere; `setup` and `bin/client` are POSIX `sh`, as Ubuntu's is dash.
+- **A change of what a Client sends or hears changes `design/protocol.md` first,** and `VERSION` if an older Client couldn't go on.
+- **Anything that a review or a box finds gets a test that was seen to fail,** or, where it takes root, a line in `design/testing.md`.
+- **Settings and messages are for the box's admin and the user:** plain words that name the VM.
+- **Docs and examples use invented names,** the VMs `web` and `phone` on the box `tower`.
+- **Commit to master when a piece of work is done; push only when asked.**
+
+## Commands
+
+- `bin/check` — the gate: pytest, mypy, shellcheck, ruff, the doc tripwires; Ubuntu has no ruff. CI runs it on Fedora and Ubuntu (`.github/workflows/ci.yml`).
+- `python3 -m pytest -k hung_up` — only the tests whose name matches.
+- `sudo ./setup LOGIN 'KEY'` — on a throwaway box only, never on a computer of anybody's (`design/testing.md`).
+- `ruff format . horda-gateway` — format the code.
+
+## Maintenance of this file
+
+Loaded every turn; cap 34 KB. Over it, in this order:
+delete what has no home — status, history, class lists, what the code already says; trim
+each line to its fact plus one clause and send the explanation home — why →
+`design/decisions.md`, how in one symbol → its doc comment, what upstream does →
+`design/research.md`. Never paraphrase a lazy entry into a line here.
+`design/verify_design_tripwires.sh` checks the cap and the cites.

@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check-fedora:
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+    # Before the checkout, which makes a real git repository only if it finds git.
+    - name: Install Fedora's packages
+      run: >
+        dnf -y install --setopt=install_weak_deps=False
+        openssh-clients openssh-server python3-pytest python3-mypy ruff ShellCheck git-core
+
+    - name: Let the tests log in to this container with a key, as sshd refuses a locked account
+      run: usermod -p '*' root
+
+    - uses: actions/checkout@v7
+
+    - name: Trust the checkout, which belongs to another user than the container's
+      run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+    - run: bin/check
+
+  check-ubuntu:
+    runs-on: ubuntu-latest
+    # Another OpenSSH than Fedora's, and dash as sh.
+    container: ubuntu:26.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      LANG: C.UTF-8
+    steps:
+    - name: Install Ubuntu's packages
+      run: >
+        apt-get update && apt-get install -y --no-install-recommends
+        openssh-client openssh-server python3-pytest mypy shellcheck ca-certificates git
+
+    # Ubuntu's sshd wants a folder that only a booted system makes.
+    - name: Let the tests log in to this container with a key
+      run: usermod -p '*' root && mkdir -p /run/sshd
+
+    - uses: actions/checkout@v7
+
+    - name: Trust the checkout, which belongs to another user than the container's
+      run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+    - run: bin/check
