@@ -18,6 +18,20 @@ A *Client* is whatever asks: Horda, or `tests/bin/client` for trying things by h
 between a Client and your box. It is one file of Python on the standard library alone: read it, and
 the diff of each update, before you install it.
 
+## Who has access
+
+**Whoever can log in as `horda` on a box has access to all of its VMs; whoever can't, has none.** That
+is all there is to it: no roles, and no rights to one VM but not to another.
+
+- Those who can are the ones whose key is in `/etc/ssh/horda_authorized_keys`, see "Let in one more
+  Client".
+- Access means to start a VM and to shut it down, to run any command in it as the `LOGIN` of the
+  setup, and to connect to any of its ports, also where a program listens on the VM's localhost alone.
+
+This is about the way through the Gateway. It closes no other: what listens on all of a VM's
+interfaces can be reached from the box and from its other VMs, and, if the VM is on a bridge to the
+LAN, from every computer there. That is for the VM's own firewall and logins.
+
 ## What a box needs
 
 - Linux with libvirt, `virsh`, `ip`, Python 3.11 or newer, and OpenSSH's sshd and ssh.
