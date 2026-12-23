@@ -25,8 +25,9 @@ is all there is to it: no roles, and no rights to one VM but not to another.
 
 - Those who can are the ones whose key is in `/etc/ssh/horda_authorized_keys`, see "Let in one more
   Client".
-- Access means to start a VM and to shut it down, to run any command in it as the `LOGIN` of the
-  setup, and to connect to any of its ports, also where a program listens on the VM's localhost alone.
+- Access means to start a VM and to shut it down, to run any command in it as the user given to
+  the setup, and to connect to any of its ports, also where a program listens on the VM's localhost
+  alone.
 
 This is about the way through the Gateway. It closes no other: what listens on all of a VM's
 interfaces can be reached from the box and from its other VMs, and, if the VM is on a bridge to the
@@ -47,14 +48,17 @@ The Gateway needs no Client to be installed, so set it up and try it before you 
 box, in a checkout of this repository:
 
 ```
-sudo ./setup LOGIN
+sudo ./setup $USER
 ```
 
-`LOGIN` is your user in the VMs. The setup makes the user `horda`, the box's own key for its VMs,
-`/etc/horda-gateway.toml` and a file of sshd's, and asks sshd whether that file holds. It prints each
-step, and at the end two things:
+`$USER` is the user that the Gateway logs in as in the VMs. This takes it that yours has the same name
+there as on the box; if not, put the VMs' one in its place, here and below. A single VM with another
+user goes into the settings, see "Settings".
 
-- the box's public key: put it into `~/.ssh/authorized_keys` of `LOGIN` in each VM;
+The setup makes the user `horda`, the box's own key for its VMs, `/etc/horda-gateway.toml` and a file
+of sshd's, and asks sshd whether that file holds. It prints each step, and at the end two things:
+
+- the box's public key: put it into `~/.ssh/authorized_keys` of that user in each VM;
 - the fingerprint of the box's sshd, to compare with the one that Horda shows later.
 
 Nobody can log in as `horda` yet. The next two sections let a Client in.
@@ -66,7 +70,7 @@ its own. It is for testing, and runs in a checkout, on the box itself or on any 
 it. On the box, let it in and ask for a report, then run something in a VM, here in `web`:
 
 ```
-sudo ./setup LOGIN "$(tests/bin/client key)"
+sudo ./setup $USER "$(tests/bin/client key)"
 tests/bin/client localhost report                # until Ctrl+C
 tests/bin/client localhost run web 'echo hello'
 ```
@@ -87,10 +91,11 @@ it, see "Shut a Client out".
 
 ## Let Horda in
 
-Horda shows its public key as you add a box, in a command to run there:
+Horda shows its public key as you add a box, in a command to run there, with the key in the place of
+`KEY`:
 
 ```
-sudo ./setup LOGIN 'KEY'
+sudo ./setup $USER 'KEY'
 ```
 
 On a box that has the Gateway already, this only adds the key and leaves the settings and the other
@@ -137,7 +142,7 @@ alone.
 
 ```
 diff /usr/local/bin/horda-gateway horda-gateway
-sudo ./setup LOGIN
+sudo ./setup $USER
 ```
 
 ### Settings

@@ -180,6 +180,6 @@ for kind in ed25519 ecdsa rsa; do
 done
 if ! grep -q '^[^#]' "$KEYS"; then
     echo
-    echo "No Client can log in yet. To let one in, run this again with its key: sudo ./setup LOGIN 'KEY'"
+    echo "No Client can log in yet. To let one in, run this again with its key: sudo ./setup $1 'KEY'"
     echo "README.md has how to try the box by hand, with a Client that comes with the Gateway."
 fi
