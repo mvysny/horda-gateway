@@ -67,6 +67,25 @@ seconds, over and over. Once the Client has hung up, the next report can't be pr
 **A `port`** is the same without a place, as it is no session for the VM's sshd: always the first
 connection, with `ssh -W`.
 
+## A connection to a VM
+
+It is an `ssh -M` in the background, as `horda`: plain ssh, with none of the Gateway's code in it.
+**The first request that needs it starts it, and nobody keeps it running.**
+
+- **Start:** `_connect` runs `ssh -M -f -N`. That logs in and then forks: the process that the
+  Gateway started exits, which says that the login worked, and the fork outlives the request, with
+  PID 1 as its parent.
+- **Use:** later requests find it by its socket in `masters`, below.
+- **End:** ssh ends itself, five minutes after the last request that used it (`ControlPersist`), or
+  some 15 s after the VM stops answering (`ServerAliveInterval`). It takes no more requests, and ends
+  with those it has, once a Client hung up on a command there, or once the VM's login or address is
+  another (`D_shared_connections`).
+- **If it dies,** nothing starts it again. The next request finds that nobody answers at the socket,
+  removes that and makes a new connection, which costs one login.
+
+A box whose systemd kills what a login leaves behind would end it with the login that made it, see
+`R_ssh_master`.
+
 ## What stays on the box
 
 | Where | What | Who writes it |
@@ -80,11 +99,7 @@ connection, with `ssh -W`.
 | `/var/lib/horda/masters/<uuid>.<n>.lock` | held while connection `n` is checked or made; says where it goes and why it failed last | the Gateway |
 | `/var/lib/horda/masters/<uuid>.place<n>` | held by the `run` that has place `n` | the Gateway |
 
-A connection to a VM is an `ssh -M` in the background. It outlives the request that made it, and ends
-five minutes after the last one that used it. It takes no more requests, and ends with those it has,
-once a Client hung up on a command there, or once the VM's login or address is another
-(`D_shared_connections`). All in `masters` may be deleted while no connection is
-up: the next request makes it anew.
+All in `masters` may be deleted while no connection is up: the next request makes it anew.
 
 ## Where to start reading
 
