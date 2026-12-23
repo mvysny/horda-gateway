@@ -266,15 +266,55 @@ def test_commands_that_go_on_do_not_fill_the_connection(box: Box) -> None:
     assert box.ask(f"run {WEB} echo next") == (0, {"ok": True}, b"next\n")
 
 
-def test_a_connection_that_was_killed_leaves_nothing_in_the_way(box: Box) -> None:
-    box.ask(f"run {WEB} true")
+def test_commands_that_outlive_their_terminal_do_not_fill_the_connection(box: Box) -> None:
+    """As above, where the Client's end is a SIGHUP for the Gateway, and the command ignores its."""
+    for _ in range(8):
+        ours, its = pty.openpty()
+        # The terminal is the Gateway's own, as sshd has it: only so does its end send the SIGHUP.
+        asked = subprocess.Popen(
+            ["setsid", "--ctty", box.program],
+            env={**os.environ, "SSH_ORIGINAL_COMMAND": f"run {WEB} trap '' HUP; echo up; sleep 30"},
+            stdin=its,
+            stdout=its,
+            stderr=its,
+        )
+        os.close(its)
+        assert os.read(ours, 99) == b"up\r\n"
+        os.close(ours)
+        asked.wait(timeout=10)
+    # Together, as the VM's sshd has room for two more.
+    next_ones = [box.popen(f"run {WEB} echo next; sleep 2") for _ in range(6)]
+    said = [each.communicate(timeout=30) for each in next_ones]
+    assert said == [(b'{"ok": true}\nnext\n', b"")] * 6
+
+
+def _connection(box: Box) -> int:
+    """The process of the first connection to `web`."""
     socket_ = box.state / "masters" / f"{WEB}.0"
     check = ["/usr/bin/ssh", "-S", str(socket_), "-O", "check", "vm"]
     said = subprocess.run(check, capture_output=True, text=True).stderr
-    os.kill(int(said.partition("pid=")[2].partition(")")[0]), signal.SIGKILL)
+    return int(said.partition("pid=")[2].partition(")")[0])
+
+
+def test_a_connection_that_was_killed_leaves_nothing_in_the_way(box: Box) -> None:
+    box.ask(f"run {WEB} true")
+    os.kill(_connection(box), signal.SIGKILL)
     for _ in range(3):
         assert box.ask(f"run {WEB} echo back") == (0, {"ok": True}, b"back\n")
     assert box.logins() == 2
+
+
+def test_a_connection_that_is_stuck_is_replaced(box: Box) -> None:
+    """ssh asks it no longer than its ConnectTimeout, so nobody waits for it for ever."""
+    box.ask(f"run {WEB} true")
+    stuck = _connection(box)
+    os.kill(stuck, signal.SIGSTOP)
+    try:
+        for _ in range(2):
+            assert box.ask(f"run {WEB} echo back") == (0, {"ok": True}, b"back\n")
+        assert box.logins() == 2
+    finally:
+        os.kill(stuck, signal.SIGKILL)
 
 
 def test_a_changed_login_counts_at_once(box: Box) -> None:
@@ -478,6 +518,14 @@ def test_a_vm_that_can_not_be_reached(box: Box) -> None:
     key = (box.state / "id_ed25519.pub").read_text().strip()
     assert code == "VM_REFUSED_LOGIN" and message.startswith("web doesn't let this box in")
     assert message.endswith(f"authorized_keys of {getpass.getuser()} there: {key}")
+
+
+def test_a_box_that_may_not_connect_is_no_refused_login(box: Box) -> None:
+    """What ssh says where the box's own routes or SELinux forbid it: no key in the VM helps."""
+    said = "ssh: connect to host 192.168.122.5 port 22: Permission denied"
+    box.logins_do(f"echo '{said}' >&2; exit 255")
+    code, message = box.refusal(f"run {WEB} id")
+    assert code == "VM_UNREACHABLE" and said in message
 
 
 @pytest.mark.parametrize("lease", ["", "127.0.0.1", "169.254.3.4"])

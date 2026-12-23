@@ -16,6 +16,7 @@ marker already says where a claim came from, so the prose doesn't repeat it.
 - A client given `ControlMaster=no` and a socket that isn't there connects by itself, and says nothing. **[verified 2026-12-15, OpenSSH 10.2p1]**
 - `ConnectTimeout` covers the connection and the server's greeting, not the login: a VM whose PAM slept for 35 s held ssh that long with `ConnectTimeout=5`. **[verified 2026-12-23, OpenSSH 10.5p1]**
 - `ssh -O stop` takes the socket away and lets what runs on the connection go on; the master ends with the last of it. **[verified 2026-12-23, same, for the first half; docs, ssh(1)]**
+- `ssh -O check` waits for a master that is stuck as long as `ConnectTimeout` says, then logs in by itself and has that login's status, 0 also. With `ProxyCommand=false` it fails instead. **[verified 2026-12-23, OpenSSH 10.2p1]**
 - With `ServerAliveInterval`, ssh ends once 3 of its messages in a row got no answer, unless `ServerAliveCountMax` says otherwise. **[docs, ssh_config(5)]**
 - A master that `-f` put into the background outlives the login that started it, on Fedora 45. **[verified 2026-12-23, OpenSSH 10.5p1]** With `KillUserProcesses=yes`, systemd ends all processes of a login's session with it; the default is `no`. **[docs, logind.conf(5)]** That this ends the master too is **[unverified]**.
 - What comes after `--` and the host is the command, also where it starts with `-o`. **[verified 2026-12-23, same]**

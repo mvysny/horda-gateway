@@ -429,6 +429,9 @@ def run(uuid: str, command: str, config: Config) -> int:
     place = locate(uuid, config)
     held, number = _hold(uuid)
     terminal = os.isatty(0)
+    # A terminal's end is a SIGHUP, which would end this process before it stops the connection
+    # below. Not SIG_IGN, which ssh would inherit.
+    signal.signal(signal.SIGHUP, lambda *_: None)
     ssh = connect(uuid, number // SESSIONS, place)
     if not terminal:
         say({"ok": True})
@@ -531,7 +534,9 @@ def _last(text: str) -> tuple[list[str], float, str, str]:
 def _control(ssh: list[str], what: str) -> bool:
     """Asks the connection that is up, and returns whether there is one."""
     none = subprocess.DEVNULL
-    asked = [*ssh, "-O", what, "vm"]
+    # Where the connection is stuck, ssh would log in to the VM by itself, and pass for one that
+    # is up.
+    asked = [*ssh, "-o", "ProxyCommand=false", "-O", what, "vm"]
     return subprocess.run(asked, stdin=none, stdout=none, stderr=none).returncode == 0
 
 
@@ -561,7 +566,8 @@ def _connect(ssh: list[str], socket: str, place: Place) -> Refusal | None:
 
 
 def _no_login(vm: str, login: str, error: str) -> Refusal:
-    if "Permission denied" in error:
+    # With the methods after it, as in `(publickey)`: without, it is the box that may not connect.
+    if "Permission denied (" in error:
         with open(f"{STATE}/id_ed25519.pub") as file:
             key = file.read().strip()
         where = f"~/.ssh/authorized_keys of {login}"
