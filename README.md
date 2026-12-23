@@ -42,8 +42,21 @@ a file of sshd's, and asks sshd whether that file holds. Then it prints two thin
 - the box's public key, for `~/.ssh/authorized_keys` of `LOGIN` in each VM;
 - the fingerprint of the box's sshd, to compare with the one that Horda shows.
 
-Run it again to install a newer Gateway, or to let in one more Client. To shut a Client out, take
-its line out of `/etc/ssh/horda_authorized_keys`.
+Run it again to install a newer Gateway, or to let in one more Client.
+
+## Shut a Client out
+
+Delete the line with its key from `/etc/ssh/horda_authorized_keys`, which has one line for each
+Client. sshd reads the file at each login, so there is nothing to reload. A Client that is connected
+stays so, until you end the connections:
+
+```
+sudoedit /etc/ssh/horda_authorized_keys
+sudo pkill -u horda
+```
+
+The second command ends the other Clients' connections too, but they can connect again at once. What
+a Client has started in a VM may go on there.
 
 ## Settings
 

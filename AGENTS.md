@@ -11,6 +11,7 @@ them and passes bytes to their ports, and does nothing else.
 
 - **Nothing but the five requests.** Whatever a Client sends, nothing else happens on the box.
 - **No VM poses as another,** unless the box's admin allows it.
+- **Secure by being simple: no UI, no web admin, no port of its own.** Clients come in through sshd alone, and whatever has a UI is a Client. The box's admin runs it from files on the box, which no Client can change.
 - **Read before it is installed.** One file of Python on the standard library, small enough that the box's admin reads each change to it.
 
 ## Design docs
