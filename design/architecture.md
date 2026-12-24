@@ -1,10 +1,10 @@
 # Architecture
 
 How the pieces compose: which processes and connections there are, how a request goes through them,
-and what stays on the box between two requests. **Normative: the code conforms.** Change this file
-first, then the code. Not here: what a Client sends and hears (`protocol.md`), why it is so
-(`decisions.md`), what ssh and libvirt do by themselves (`research.md`), and what one function does
-(its doc comment).
+what stays on the box between two requests, and what may be lost to whom. **Normative: the code
+conforms.** Change this file first, then the code. Not here: what a Client sends and hears
+(`protocol.md`), why it is so (`decisions.md`), what ssh and libvirt do by themselves
+(`research.md`), and what one function does (its doc comment).
 
 ---
 
@@ -103,6 +103,29 @@ In each VM there is one thing: the box's public key, in `~/.ssh/authorized_keys`
 writes it is `authorize-vms`, or the admin by hand.
 
 All in `masters` may be deleted while no connection is up: the next request makes it anew.
+
+## What may be lost, and to whom
+
+A box, its VMs and every key in its list belong to one user (`D_one_user`), who guards the computers
+that the keys are on. What the Gateway guards against is software that the user trusted and shouldn't
+have: a Client with a bug or a bad update, or whatever runs in a VM.
+
+| | to a bad Client | to a bad VM |
+|---|---|---|
+| the box | never | never |
+| the VMs | all: a Client is trusted with them | itself, and no other through the Gateway |
+| what a VM's own logins open | as much as they allow | as much as they allow |
+
+- **The script is what keeps the box from a Client,** as `horda` is as good as root and owns the key
+  that every VM takes. That holds only while a login as `horda` can run nothing else, so nothing else
+  may run as `horda`: a program beside the Gateway that a Client can talk to, and that runs commands
+  or writes files for it, would be a way around the script. Such a program gets a user of its own,
+  outside of the group `libvirt`, and is a Client like any other, with a key in the list.
+- **A VM never asks.** The box logs in to the VM, and the VM has no key of the box's or a Client's to
+  log in with. What a VM says reaches the box only through ssh, and passes on to the Client unread.
+  To the Client it is a stranger's word, and to treat it so is the Client's part.
+- **What keeps a VM in its place otherwise isn't the Gateway's:** the hypervisor, and the VMs' own
+  firewalls among each other.
 
 ## Where to start reading
 

@@ -21,7 +21,9 @@ the diff of each update, before you install it.
 ## Who has access
 
 **Whoever can log in as `horda` on a box has access to all of its VMs; whoever can't, has none.** That
-is all there is to it: no roles, and no rights to one VM but not to another.
+is all there is to it: no roles, and no rights to one VM but not to another. A box is for one user, and
+every key in its list is that user's. So guard the computers that have one: encrypt their disks, and
+shut out one that is lost.
 
 - Those who can are the ones whose key is in `/etc/ssh/horda_authorized_keys`, see "Let in one more
   Client".
@@ -32,6 +34,12 @@ is all there is to it: no roles, and no rights to one VM but not to another.
 This is about the way through the Gateway. It closes no other: what listens on all of a VM's
 interfaces can be reached from the box and from its other VMs, and, if the VM is on a bridge to the
 LAN, from every computer there. That is for the VM's own firewall and logins.
+
+**Keep out of the VMs what you couldn't bear to lose.** The Gateway keeps the
+box from a bad Client, but not the VMs, and nothing keeps a VM from what runs in it. Above all that
+is a login that may push to your repositories or publish a release: open sources can't leak, but
+whoever has that login can change them for all who use them. Push from elsewhere, or give the VM a
+login that can only open a pull request.
 
 ## What a box needs
 

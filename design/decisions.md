@@ -39,6 +39,20 @@ first. That file also turns off sshd's other sources of keys, a command or a cer
 the box's, so the list is all there is. `setup` leaves alone a user `horda` who was there before,
 since tying down that account would lock somebody out.
 
+## D_one_user — Why does a key open all of a box's VMs rather than only some of them?
+
+A box is one user's, with all its VMs, and so is every computer whose key it takes (the owner's call,
+2026-12-24). Rights would hold that user back from what is theirs. Why not for the day a laptop or a
+phone is lost: a phone is encrypted and can be erased from afar, a laptop's disk is the user's to
+encrypt, and its line taken out of the list ends the key; a user who minds none of that isn't saved
+by rights either. Why not against a bad Client, which would then lose only the VMs that its key opens:
+that is a gain, but the list would have to say which key opens what, and the script, which is as good
+as root, would have to read and check it at each request. The box is safe without it, and the user
+picks the Clients.
+
+The price is that one bad Client has all the VMs. It would be worth paying for rights once a box has a
+second user, or a Client that its user trusts less than the others.
+
 ## D_authorize_vms — Why does the admin's own login put the box's key into the VMs, and why apart from `setup`?
 
 By hand it is one edit for each VM, and again for each new one. Something has to get into a VM first,
