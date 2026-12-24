@@ -112,18 +112,21 @@ have: a Client with a bug or a bad update, or whatever runs in a VM.
 
 | | to a bad Client | to a bad VM |
 |---|---|---|
-| the box | never | never |
-| the VMs | all: a Client is trusted with them | itself, and no other through the Gateway |
+| the box | not through the Gateway | not through the Gateway |
+| the VMs | all: a Client is trusted with them | itself; through the Gateway no other, unless `allow_unclean_network` lets it pose as one |
 | what a VM's own logins open | as much as they allow | as much as they allow |
 
 - **The script is what keeps the box from a Client,** as `horda` is as good as root and owns the key
-  that every VM takes. That holds only while a login as `horda` can run nothing else, so nothing else
-  may run as `horda`: a program beside the Gateway that a Client can talk to, and that runs commands
-  or writes files for it, would be a way around the script. Such a program gets a user of its own,
-  outside of the group `libvirt`, and is a Client like any other, with a key in the list.
+  that every VM takes. That holds only while a Client reaches nothing else that runs as `horda`: a
+  program beside the Gateway that it can talk to, and that runs commands or writes files for it, would
+  be a way around the script. Such a program gets a user of its own, outside of the group `libvirt`,
+  and is a Client like any other, with a key in the list. `authorize-vms` runs a part of itself as
+  `horda`, but only the admin starts it, with sudo, and no Client can talk to it.
 - **A VM never asks.** The box logs in to the VM, and the VM has no key of the box's or a Client's to
-  log in with. What a VM says reaches the box only through ssh, and passes on to the Client unread.
-  To the Client it is a stranger's word, and to treat it so is the Client's part.
+  log in with. What a command or a port there says passes on to the Client unread. Where a login
+  fails, the VM's words may also be in the `message` of the Gateway's error, which has what ssh said
+  (`R_ssh_master`). To the Client all of that is a stranger's word, and to treat it so is the Client's
+  part.
 - **What keeps a VM in its place otherwise isn't the Gateway's:** the hypervisor, and the VMs' own
   firewalls among each other.
 

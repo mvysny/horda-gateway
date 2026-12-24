@@ -20,6 +20,7 @@ marker already says where a claim came from, so the prose doesn't repeat it.
 - With `ServerAliveInterval`, ssh ends once 3 of its messages in a row got no answer, unless `ServerAliveCountMax` says otherwise. **[docs, ssh_config(5)]**
 - A master that `-f` put into the background outlives the login that started it, on Fedora 45. **[verified 2026-12-23, OpenSSH 10.5p1]** With `KillUserProcesses=yes`, systemd ends all processes of a login's session with it; the default is `no`. **[docs, logind.conf(5)]** That this ends the master too is **[unverified]**.
 - What comes after `--` and the host is the command, also where it starts with `-o`. **[verified 2026-12-23, same]**
+- The reason that a server gives as it disconnects, before any login, is in ssh's own error, also with `LogLevel=ERROR`: `Received disconnect from … port 22:2: <the server's words>`. A control character in it is printed as `\033`. **[verified 2026-12-24, OpenSSH 10.2p1]**
 
 ## R_sshd_logins — How many sessions and logins does sshd take, and what does it do after a refused one?
 

@@ -32,7 +32,7 @@ Every fact lives in exactly one of these; the others link to it.
 ## Invariants
 
 - **The script is as good as root on a box.** `horda` is in the group `libvirt`; the owner reads each change to it, so never change it in passing.
-- **Nothing else runs as `horda`:** whatever a Client could talk to beside the Gateway would be a way around it. See "What may be lost" in `design/architecture.md`.
+- **Nothing else that a Client can reach runs as `horda`:** it would be a way around the Gateway. See "What may be lost, and to whom" in `design/architecture.md`.
 - **A request matches `REQUEST` as a whole or is refused,** with `re.fullmatch`; a check line by line, as `grep -x`'s, lets a second line through.
 - **Of a request, only a UUID and a port number, each checked, get into a command on the box.** The command of a `run` is one argument of ssh's, after `--`.
 - **No shell on the box:** programs start from lists of arguments, `virsh` with commands of the Gateway's own.

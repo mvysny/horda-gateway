@@ -50,8 +50,9 @@ that is a gain, but the list would have to say which key opens what, and the scr
 as root, would have to read and check it at each request. The box is safe without it, and the user
 picks the Clients.
 
-The price is that one bad Client has all the VMs. It would be worth paying for rights once a box has a
-second user, or a Client that its user trusts less than the others.
+The price is that one bad Client has all the VMs. A box that several people share isn't what the
+Gateway is for (the owner's call, same day), so rights would be worth it only for a Client that the
+user trusts less than the others.
 
 ## D_authorize_vms — Why does the admin's own login put the box's key into the VMs, and why apart from `setup`?
 
