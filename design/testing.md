@@ -16,11 +16,23 @@ neighbour that turns hostile: those take root and a box.
 
 ## A box to break
 
-Never a computer of anybody's: the setup makes a user that is as good as root. Horda's checkout has
-`tests/vms/vms`, whose `gateway` is a Fedora with SELinux, libvirt and two filtered VMs inside, and whose
-`ubuntu` is enough for the setup with a stand-in for `virsh`. Copy `horda-gateway` and `setup` there,
-run the setup with `tests/bin/client key`'s line, and put the key that it prints into the VMs, or have
-`authorize-vms` do it, which needs a login to them from the box.
+Never a computer of anybody's: the setup makes a user that is as good as root. `box.sh` of the
+`libvirt-vms` skill, which is not in this repository, makes one: a Fedora with SELinux enforcing,
+libvirt and two filtered VMs inside, `web` and `phone`. Its header has the rest.
+
+```
+box.sh create my-box                              # once, some 5 minutes
+vm.sh reset my-box box                            # before each round
+box.sh start my-box web; box.sh start my-box phone
+tar -cf - horda-gateway setup authorize-vms | vm.sh ssh my-box 'tar -xf -'
+vm.sh ssh my-box "sudo ./setup \$USER '$(tests/bin/client key)'"
+vm.sh ssh my-box ./authorize-vms                  # the box has a login to its VMs already
+tests/bin/client -p "$(box.sh port my-box)" localhost report
+```
+
+The client keeps the first key that a box answers with, by its name and port: for a box made anew, give
+it an `XDG_STATE_HOME` of its own. An Ubuntu of `vm.sh`'s is enough for the setup there, with a
+stand-in for `virsh`; `box.sh` makes none with VMs inside.
 
 ## What to try there after a change
 
