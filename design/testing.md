@@ -17,7 +17,7 @@ neighbour that turns hostile: those take root and a box.
 ## A box to break
 
 Never a computer of anybody's: the setup makes a user that is as good as root. Horda's checkout has
-`bin/vms`, whose `gateway` is a Fedora with SELinux, libvirt and two filtered VMs inside, and whose
+`tests/vms/vms`, whose `gateway` is a Fedora with SELinux, libvirt and two filtered VMs inside, and whose
 `ubuntu` is enough for the setup with a stand-in for `virsh`. Copy `horda-gateway` and `setup` there,
 run the setup with `tests/bin/client key`'s line, and put the key that it prints into the VMs, or have
 `authorize-vms` do it, which needs a login to them from the box.

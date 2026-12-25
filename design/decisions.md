@@ -54,6 +54,30 @@ The price is that one bad Client has all the VMs. A box that several people shar
 Gateway is for (the owner's call, same day), so rights would be worth it only for a Client that the
 user trusts less than the others.
 
+## D_system_vms — Why the VMs of the system's libvirt rather than ones that `horda` or the user owns?
+
+libvirt also runs VMs for a single user, in a *session* of that user's. If the VMs were `horda`'s own,
+it could leave the group `libvirt`, and a hole in the script would cost the VMs but not the box. That
+is tempting, and not for today (the owner's call, 2026-12-25):
+
+- **No network that the Gateway takes.** A session has no filters (`R_libvirt_session`), so
+  `D_clean_network` would need another answer, such as a port of the box's for each VM's sshd, or
+  vsock.
+- **The user's VMs would be out of the user's reach.** Only `horda` may connect to its session, so the
+  user's virt-manager wouldn't list them, and to make, change or snapshot one is to work as `horda`. A
+  screen can be had over SPICE or VNC on the box's localhost, but probably without the GPU, and it is
+  wanted most where a desktop app is developed.
+- **QEMU would run as `horda`,** so a VM that breaks out of it has the key to all the others. The
+  system's libvirt runs it as a user of its own.
+- **Each box would have to move its VMs,** and to keep the session of a user up who never logs in.
+
+Why not the user's own session: the Gateway would have to run as the user, or become them by `sudo`,
+and the script would then stand before the user's files and their `sudo`, which `D_forced_user` keeps
+away from it.
+
+The same gain may be had with the VMs where they are, by having libvirt allow `horda` only what the
+Gateway asks for: `design/ideas/limit-horda-with-polkit.md`, not tried yet.
+
 ## D_authorize_vms — Why does the admin's own login put the box's key into the VMs, and why apart from `setup`?
 
 By hand it is one edit for each VM, and again for each new one. Something has to get into a VM first,

@@ -25,6 +25,7 @@ them and passes bytes to their ports, and does nothing else.
 | `design/decisions.md` | why this and not that — `D_` entries, FAQ-shaped | lazy |
 | `design/research.md` | what ssh, sshd, virsh and libvirt's filters actually do — `R_` entries, each claim with provenance | lazy |
 | `design/testing.md` | what only a real box can show, and how to try it there | lazy |
+| `design/ideas/` | what may come next, one file per idea, deleted once it is done or rejected | transient |
 | doc comments | what one symbol does and why it is shaped so | at the symbol |
 
 Every fact lives in exactly one of these; the others link to it.

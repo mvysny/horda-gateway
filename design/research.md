@@ -56,6 +56,19 @@ Horda's `design/research.md` has the whole of it, under the same slug.
 - `clean-traffic` doesn't look inside a DHCP request, so a VM can get a lease under another's MAC. **[unverified]**
 - A neighbour that starts or stops is no moment without a filter: 78 requests to a VM, while the other was destroyed and started three times, all found the network clean. **[verified 2026-12-23, libvirt 12.6.0]**
 
+## R_libvirt_session — What does a user's own libvirt session lack?
+
+- Only the system's libvirt has virtual networks and network filters. **[docs, libvirt.org/daemons.html, 2026-12-25]** `virsh -c qemu:///session nwfilter-list` fails. **[verified 2026-12-25, libvirt 12.6.0, Fedora 45]**
+- Nobody but the user whose session it is may connect to it. **[docs, same page]**
+
+## R_libvirt_acl — What does libvirt ask polkit with `access_drivers = [ "polkit" ]`, and in whose name?
+
+- At each call it asks for `org.libvirt.api.<object>.<permission>`. Without a rule, reading is allowed, and all else denied. **[docs, libvirt.org/aclpolkit.html, 2026-12-25]** Reading a VM's passwords (`domain.read-secure`) is denied too. **[verified 2026-12-25, libvirt 12.6.0's `org.libvirt.api.policy`]**
+- Each daemon has the setting in its own file, and without it checks nothing once a user is connected. **[src, libvirt 12.6.0, `libvirtd.conf.in`, `daemonSetupAccessManager`]**
+- `virDomainCreate` needs `domain.start`, `virDomainShutdown` `domain.init-control`, which allows a reboot too. To define a VM takes `domain.write` and `domain.save`; QEMU's monitor `domain.write`. **[src, same, `remote_protocol.x`, `qemu_protocol.x`]**
+- As a VM starts, `virtqemud` makes its network port and its filter's binding in the name of the caller, who needs `network-port.create` and `nwfilter-binding.create`. **[src, same, `virGetConnectGeneric`, `networkPortCreateXML`, `nwfilterBindingCreateXML`]**
+- A caller with `connect.write` may take on another identity (`virConnectSetIdentity`). **[src, same, `remoteDispatchConnectSetIdentity`]**
+
 ## R_virsh — What does `virsh` print, and what does it take?
 
 - One `virsh` runs several commands, `'one; two'`, goes on after one that fails and has the status of the last. **[verified 2026-12-23, libvirt 12.6.0]**
