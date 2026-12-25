@@ -76,7 +76,7 @@ and the script would then stand before the user's files and their `sudo`, which 
 away from it.
 
 The same gain may be had with the VMs where they are, by having libvirt allow `horda` only what the
-Gateway asks for: `design/ideas/limit-horda-with-polkit.md`, not tried yet.
+Gateway asks for: `design/ideas/limit-horda-with-polkit.md`, tried on Fedora but not adopted yet.
 
 ## D_authorize_vms — Why does the admin's own login put the box's key into the VMs, and why apart from `setup`?
 

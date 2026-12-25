@@ -1,7 +1,8 @@
 # Limit `horda` within libvirt, so that it is no longer as good as root
 
-A draft: nothing here was tried yet, and `setup` and `horda-gateway` don't know of it. What libvirt
-does is read from its source, 12.6.0, and is in `design/research.md`, `R_libvirt_acl`.
+A draft: `setup` and `horda-gateway` don't know of it. The rule and the setting were tried on a Fedora
+box on 2026-12-25 and do what they should, see "What the trial showed"; not yet on Ubuntu. What libvirt
+does by itself is in `design/research.md`, `R_libvirt_acl`.
 
 ## The problem
 
@@ -145,16 +146,48 @@ as_horda() { sudo -u horda env LC_ALL=C virsh "$@"; }
    VMs and three Clients.
 10. **It lasts:** steps 3 and 4 again after a reboot, and after an update of libvirt.
 
+## What the trial showed
+
+On 2026-12-25, on Horda's box `gateway`, built by the recipe of its `tests/vms/vms` but in
+`qemu:///session`, with less memory and with the daemons that a small install leaves out (proxy,
+secret, interface). Fedora 45, libvirt 12.6.0, polkit 127, SELinux enforcing. The rule and the setting
+were taken from this file as they stand.
+
+| Step | Result |
+|---|---|
+| 1. before | `horda` could do all of it: define a VM, by the old socket too, use QEMU's monitor, make a pool of `/etc`, and attach a file of root's to a VM, which made it `qemu`'s. Done with `/etc/passwd`, that broke the box's `sudo` |
+| 2. rule and setting | nine files changed, the daemons came back, the VMs ran on |
+| 3. denied | all of it, on each daemon and by the old socket. Also denied, beyond the list: a filter on a port that isn't a VM's, and to claim to be root (`virConnectSetIdentity`), on eight sockets |
+| 4. the Gateway | all five requests, with a terminal and without; `authorize-vms --check` |
+| 5. the network | `phone` without its filter is named, and all is well once it is back |
+| 6. a failed start | nothing left behind: with no disk, with a disk that is no image, with a QEMU that ends as it starts. **Without the two `delete`s** each left a port, two of the three a filter as well, and then a `run` in `web` was `NETWORK_NOT_CLEAN`, also after a start that worked |
+| 7. other starts | a saved VM, one with a guest agent, one with its disk in a pool |
+| 8. the admin | with `virsh`, without a password: made, changed, snapshotted and deleted a VM. A user outside of the group may do as little as before |
+| 9. the cost | see `Q_speed` |
+| 10. it lasts | steps 3 and 4 after a reboot; step 3 and a `run` after libvirt's packages were installed again |
+
+SELinux complained of nothing but the pool of `/etc`, which was the attack.
+
+**Not tried:** Ubuntu; virt-manager itself, and a VM's screen; an update to a newer libvirt, as there
+was none.
+
+A `shutdown` sent while a VM still boots is answered `ok` and may be lost: it still ran 60 s later. That
+is so with the setting and without. A VM that had booted was off after 6 to 7 s, three times each.
+
 ## Open questions
 
 - `Q_fails_open`: a daemon without the setting, as after an update that brings a new file or a new
   daemon, makes `horda` as good as root again, and nothing says so. Should `setup` try a denied call
   as `horda` at the end, as it asks sshd about its file? Should the admin have a command for later?
+  Seen in the trial: with `virtstoraged` alone lacking it, `horda` made a pool of `/etc` again.
 - `Q_whose_config`: may `setup` change libvirt's own files, or does it print what to do? So far it
   writes only files of its own.
 - `Q_optional`: for every box, or only where the admin wants it? If optional, all docs still have to
   say "as good as root".
-- `Q_speed`: what step 9 finds may rule it out, or ask for a slower `report`.
+- `Q_speed`: is this cheap enough? With ten VMs, two of them running, the `virsh` of one report took
+  170 ms rather than 47, and asked polkit 93 times. With three Clients `polkitd` took 12.6 % of a CPU
+  rather than 0.4, `virtqemud` 2.7 rather than 1.0, for as long as they were connected. It grows with
+  the VMs and with the Clients. Fewer `list`s in a report would help: there are three.
 
 ## If it is adopted
 
