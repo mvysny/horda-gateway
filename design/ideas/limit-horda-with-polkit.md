@@ -1,13 +1,13 @@
 # Limit `horda` within libvirt, so that it is no longer as good as root
 
 A draft: `setup` and `horda-gateway` don't know of it. The rule and the setting were tried on a Fedora
-box on 2026-12-25 and do what they should, see "What the trial showed"; not yet on Ubuntu. What libvirt
+host on 2026-12-25 and do what they should, see "What the trial showed"; not yet on Ubuntu. What libvirt
 does by itself is in `design/research.md`, `R_libvirt_acl`.
 
 ## The problem
 
-`horda` is in the group `libvirt`. Whoever gets past the script may define a VM that has the box's
-disk, or make a storage pool of `/etc` and write there. So a hole in the script costs the box.
+`horda` is in the group `libvirt`. Whoever gets past the script may define a VM that has the host's
+disk, or make a storage pool of `/etc` and write there. So a hole in the script costs the host.
 
 ## The proposal
 
@@ -16,7 +16,7 @@ requests need and nothing else. The VMs, virt-manager and `clean-traffic` stay a
 `horda-gateway` needs no change.
 
 What a hole would cost then: still all the VMs, as `horda` has the key to them, may start and shut
-them down, and may take a filter off a VM's port. No longer the box.
+them down, and may take a filter off a VM's port. No longer the host.
 
 What each request needs:
 
@@ -54,7 +54,7 @@ polkit.addRule(function(action, subject) {
         case "network-port.create":
         case "network-port.delete":
             return polkit.Result.YES;
-        // The same for the port's filter; only a VM's port, never the box's own NIC.
+        // The same for the port's filter; only a VM's port, never the host's own NIC.
         case "nwfilter-binding.create":
         case "nwfilter-binding.delete":
             return /^vnet[0-9]+$/.test(action.lookup("nwfilter_binding_portdev"))
@@ -78,7 +78,7 @@ into the rule.
 
 **In every daemon of libvirt's that `horda` can connect to, not only in `virtqemud`:** the group opens
 the sockets of all of them, and `virtstoraged` alone is enough to write a file as root. On Fedora that
-is a file for each daemon, on a box with the one `libvirtd` its `libvirtd.conf`. As root, with the
+is a file for each daemon, on a host with the one `libvirtd` its `libvirtd.conf`. As root, with the
 rule in place first, or the admin is shut out as well:
 
 ```sh
@@ -96,7 +96,7 @@ To undo it: take the lines out again, restart the daemons, then remove the rule.
 
 ## How to try it
 
-On a throwaway box only, see "A box to break" in `design/testing.md`; on Fedora, and once more on
+On a throwaway host only, see "A host to break" in `design/testing.md`; on Fedora, and once more on
 Ubuntu. It needs two VMs with `clean-traffic` and an `IP`, `web` and `phone`, and the Gateway set up.
 `as_horda` below is:
 
@@ -106,7 +106,7 @@ as_horda() { sudo -u horda env LC_ALL=C virsh "$@"; }
 
 1. **Before the change, see that `horda` is as good as root.** Each line of step 3 has to succeed or
    to fail for another reason than access: one that is denied already shows nothing later. They do
-   harm, so reset the box after this step.
+   harm, so reset the host after this step.
 2. **Put in the rule, then the setting,** and look at the journal of polkit and the daemons for errors:
    `journalctl -b -u polkit -u 'virt*' -u libvirtd`.
 3. **What `horda` may no longer do.** Each says `access denied`:
@@ -148,14 +148,14 @@ as_horda() { sudo -u horda env LC_ALL=C virsh "$@"; }
 
 ## What the trial showed
 
-On 2026-12-25, on Horda's box `gateway`, built by the recipe of its `tests/vms/vms` but in
+On 2026-12-25, on Horda's host `gateway`, built by the recipe of its `tests/vms/vms` but in
 `qemu:///session`, with less memory and with the daemons that a small install leaves out (proxy,
 secret, interface). Fedora 45, libvirt 12.6.0, polkit 127, SELinux enforcing. The rule and the setting
 were taken from this file as they stand.
 
 | Step | Result |
 |---|---|
-| 1. before | `horda` could do all of it: define a VM, by the old socket too, use QEMU's monitor, make a pool of `/etc`, and attach a file of root's to a VM, which made it `qemu`'s. Done with `/etc/passwd`, that broke the box's `sudo` |
+| 1. before | `horda` could do all of it: define a VM, by the old socket too, use QEMU's monitor, make a pool of `/etc`, and attach a file of root's to a VM, which made it `qemu`'s. Done with `/etc/passwd`, that broke the host's `sudo` |
 | 2. rule and setting | nine files changed, the daemons came back, the VMs ran on |
 | 3. denied | all of it, on each daemon and by the old socket. Also denied, beyond the list: a filter on a port that isn't a VM's, and to claim to be root (`virConnectSetIdentity`), on eight sockets |
 | 4. the Gateway | all five requests, with a terminal and without; `authorize-vms --check` |
@@ -182,7 +182,7 @@ is so with the setting and without. A VM that had booted was off after 6 to 7 s,
   Seen in the trial: with `virtstoraged` alone lacking it, `horda` made a pool of `/etc` again.
 - `Q_whose_config`: may `setup` change libvirt's own files, or does it print what to do? So far it
   writes only files of its own.
-- `Q_optional`: for every box, or only where the admin wants it? If optional, all docs still have to
+- `Q_optional`: for every host, or only where the admin wants it? If optional, all docs still have to
   say "as good as root".
 - `Q_speed`: is this cheap enough? With ten VMs, two of them running, the `virsh` of one report took
   170 ms rather than 47, and asked polkit 93 times. With three Clients `polkitd` took 12.6 % of a CPU

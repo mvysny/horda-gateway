@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Stands in for virsh: `virsh -c qemu:///system 'one; two'` on the box in box.json beside it. It
+"""Stands in for virsh: `virsh -c qemu:///system 'one; two'` on the host in host.json beside it. It
 prints what libvirt 12.6's does, with its headers and empty lines."""
 
 import json
@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 folder = Path(__file__).resolve().parent
-box = json.loads((folder / "box.json").read_text())
+host = json.loads((folder / "host.json").read_text())
 assert sys.argv[1:3] == ["-c", "qemu:///system"] and len(sys.argv) == 4
 status = 0
 
@@ -26,10 +26,10 @@ for command in sys.argv[3].split("; "):
     if word == "echo":
         print(*rest)
         continue
-    if box["broken"]:
-        fail(box["broken"])
+    if host["broken"]:
+        fail(host["broken"])
         continue
-    vms = box["vms"]
+    vms = host["vms"]
     states = {uuid: vm["state"] for uuid, vm in vms.items()}
     if word == "list":
         for uuid, vm in vms.items():
@@ -50,11 +50,11 @@ for command in sys.argv[3].split("; "):
                 print()
     elif word == "nwfilter-binding-list":
         print(" Port Dev   Filter", "-" * 27, sep="\n")
-        for port in box["bindings"]:
+        for port in host["bindings"]:
             print(f" {port}      clean-traffic")
         print()
     elif word == "nwfilter-binding-dumpxml":
-        print(box["bindings"][rest[0]])
+        print(host["bindings"][rest[0]])
     elif rest[0] not in vms:
         fail(f"failed to get domain '{rest[0]}'")
     elif word == "domstate":
@@ -69,11 +69,11 @@ for command in sys.argv[3].split("; "):
             print(f" {vms[rest[0]]['port']}  52:54:00:00:00:11  ipv4  {vms[rest[0]]['lease']}/24")
         print()
     elif word in ("start", "shutdown"):
-        if box["stuck"]:
-            fail(box["stuck"])
+        if host["stuck"]:
+            fail(host["stuck"])
             continue
         vms[rest[0]]["state"] = "running" if word == "start" else "shut off"
-        (folder / "box.json").write_text(json.dumps(box))
+        (folder / "host.json").write_text(json.dumps(host))
         print(f"Domain '{rest[0]}' {word}\n")
     else:
         raise SystemExit(f"virsh has no {command}")

@@ -1,16 +1,16 @@
 """sshd's file for `horda`, as `setup` writes it, asked with `sshd -T`. All else of `setup` takes
-root, and is tried on a real box: design/testing.md."""
+root, and is tried on a real host: design/testing.md."""
 
 import re
 import subprocess
 from pathlib import Path
 
-from box import make_key
+from host import make_key
 
 SETUP = Path(__file__).parent.parent / "setup"
 
 
-def test_what_the_box_has_for_its_other_users_does_not_hold_for_horda(tmp_path: Path) -> None:
+def test_what_the_host_has_for_its_other_users_does_not_hold_for_horda(tmp_path: Path) -> None:
     written = re.search(r'^cat > "\$SSHD" <<END\n(.*?)^END$', SETUP.read_text(), re.M | re.S)
     assert written is not None
     ours = written[1].replace("$PROGRAM", "/gateway").replace("$KEYS", "/keys")

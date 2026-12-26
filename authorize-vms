@@ -1,14 +1,14 @@
 #!/usr/bin/python3 -I
-"""Lets the Gateway into this box's VMs: puts the box's key into `~/.ssh/authorized_keys` of each VM
-that doesn't take it yet, and checks that the Gateway gets in. Run it on the box after the setup,
-and again whenever there is a new VM, as yourself and without sudo, as it logs in to the VMs with
-your own keys:
+"""Lets the Gateway into this host's VMs: puts the host's key into `~/.ssh/authorized_keys` of each
+VM that doesn't take it yet, and checks that the Gateway gets in. Run it on the host after the
+setup, and again whenever there is a new VM, as yourself and without sudo, as it logs in to the VMs
+with your own keys:
 
     ./authorize-vms             adds the key where it is missing
     ./authorize-vms --check     only looks, and changes nothing
     ./authorize-vms --remove    takes the key out again
 
-You have to be able to log in to the VMs from this box without a password; keys that are on another
+You have to be able to log in to the VMs from this host without a password; keys that are on another
 computer do with `ssh -A`. It never asks for a VM's password and starts no VM. It ends with a line
 for each VM, and a status of 1 if one that runs isn't as it should be.
 
@@ -56,7 +56,7 @@ class VM:
 
 
 def look(only: list[str]) -> dict[str, object]:
-    """The box's key and how the Gateway fares with each VM, or with those that have these UUIDs."""
+    """The host's key and how the Gateway fares with each VM, or with those of these UUIDs."""
     gateway = _gateway()
     # As the Gateway's own `main` does it.
     os.environ.clear()
@@ -158,7 +158,7 @@ def _takes_passwords(ssh: list[str], seconds: float) -> bool | None:
 # --- as the user ----------------------------------------------------------------------------------
 
 # Both run in the VM, by `sh -s`, whatever the login's own shell is, and print one word at the end.
-# $key is the box's key, and $blob its middle part, which has no character that grep knows.
+# $key is the host's key, and $blob its middle part, which has no character that grep knows.
 
 ADD = """
 umask 077
@@ -185,7 +185,7 @@ cp -p "$list" "$rest"
 grep -av "$blob" "$list" > "$rest" || [ $? -eq 1 ]
 ours=$(grep -ac "$blob" "$list")
 if [ $(($(grep -ac '' "$rest") + ours)) -ne "$(grep -ac '' "$list")" ]; then
-    echo "other keys would have gone with the box's, so the list is as it was" >&2
+    echo "other keys would have gone with the host's, so the list is as it was" >&2
     exit 1
 fi
 mv -f "$rest" "$list"
@@ -220,12 +220,12 @@ def edit(vm: VM, script: str, key: str) -> tuple[str, str]:
         "LogLevel=ERROR",
     ]
     # By its name, so that a key that your ~/.ssh/config has for it is used.
-    host = vm.name if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", vm.name) else vm.address
+    name = vm.name if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", vm.name) else vm.address
     ssh = ["ssh", "-T", *(word for option in options for word in ("-o", option))]
     given = f"set -eu\ncd\nkey={shlex.quote(key)}\nblob={shlex.quote(key.split()[1])}\n{script}"
     try:
         done = subprocess.run(
-            [*ssh, "--", host, "exec sh -s"],
+            [*ssh, "--", name, "exec sh -s"],
             input=given,
             capture_output=True,
             text=True,
@@ -243,7 +243,7 @@ def edit(vm: VM, script: str, key: str) -> tuple[str, str]:
 
 
 def ask(only: list[str]) -> tuple[str, str, list[VM]]:
-    """What `look` finds as `horda`: the box's key, libvirt's problem, if any, and the VMs."""
+    """What `look` finds as `horda`: the host's key, libvirt's problem, if any, and the VMs."""
     # From stdin, as `horda` may not read your files, and not as an argument, which sudo would put
     # into the journal.
     with open(__file__, "rb") as this:
@@ -269,7 +269,7 @@ def verdict(vm: VM) -> str:
     if vm.code == "OFF":
         return "doesn't run, skipped"
     if vm.code == "VM_REFUSED_LOGIN":
-        return f"doesn't take the box's key for {vm.login}"
+        return f"doesn't take the host's key for {vm.login}"
     return vm.message
 
 
@@ -335,19 +335,19 @@ def die(why: str) -> NoReturn:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Lets the Gateway into this box's VMs, with your own logins there."
+        description="Lets the Gateway into this host's VMs, with your own logins there."
     )
     which = parser.add_mutually_exclusive_group()
     which.add_argument("--check", action="store_true", help="only look, and change nothing")
-    which.add_argument("--remove", action="store_true", help="take the box's key out of the VMs")
+    which.add_argument("--remove", action="store_true", help="take the host's key out of the VMs")
     options = parser.parse_args()
     if "SUDO_USER" in os.environ:
         die("run it as yourself, without sudo: root doesn't have your keys for the VMs")
     if not os.path.exists(PROGRAM):
-        die("the Gateway isn't on this box yet: sudo ./setup $USER")
+        die("the Gateway isn't on this host yet: sudo ./setup $USER")
     # `look` goes by the names in it.
     if not filecmp.cmp(PROGRAM, Path(__file__).with_name("horda-gateway"), shallow=False):
-        die("the box has another Gateway than this folder, so update it first: sudo ./setup $USER")
+        die("the host has another Gateway than this folder, so update it first: sudo ./setup $USER")
 
     say("Looking at the VMs as the Gateway does, for which sudo may ask for your password")
     key, problem, vms = ask([])
@@ -365,7 +365,7 @@ def main() -> int:
     if problem:
         print(f"authorize-vms: libvirt has a problem: {problem}", file=sys.stderr)
     elif not vms:
-        print("This box has no VMs.")
+        print("This host has no VMs.")
     return 0 if not problem and all(good for good, _ in results.values()) else 1
 
 

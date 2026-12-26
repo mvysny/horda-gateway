@@ -1,7 +1,7 @@
-"""A box for tests, with the real Gateway on it: its VM is a real sshd on this computer, and only
-`virsh` and `ip` are stand-ins. `Box.listen` puts an sshd in front, which runs the Gateway whatever
-is asked for, as the box's own does. What sshd's file and `setup` do for the user `horda` takes
-root, and is tried on a real box: design/testing.md."""
+"""A host for tests, with the real Gateway on it: its VM is a real sshd on this computer, and only
+`virsh` and `ip` are stand-ins. `Host.listen` puts an sshd in front, which runs the Gateway whatever
+is asked for, as the host's own does. What sshd's file and `setup` do for the user `horda` takes
+root, and is tried on a real host: design/testing.md."""
 
 import getpass
 import json
@@ -51,8 +51,8 @@ def binding(owner: str, ip: str | None, name: str = "clean-traffic") -> str:
     )
 
 
-class Box:
-    """A box with the VMs `web`, which runs and is this computer's sshd, and `phone`, also on."""
+class Host:
+    """A host with the VMs `web`, which runs and is this computer's sshd, and `phone`, also on."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
@@ -117,7 +117,7 @@ class Box:
         return file.read_text().count(" -M ") if file.exists() else 0
 
     def listen(self, authorized: Path) -> int:
-        """Starts the box's own sshd, which lets the keys in this file in to the Gateway, and
+        """Starts the host's own sshd, which lets the keys in this file in to the Gateway, and
         returns its port on 127.0.0.1. Its key is `front-key` in `folder`. It can log in only the
         user who runs the tests, whom the ssh that comes has to ask for in the place of horda."""
         port, _ = self._sshd("front", authorized, f"ForceCommand {self.program}\n")
@@ -144,8 +144,8 @@ class Box:
 
     def save(self) -> None:
         """Lets the stand-ins see what a test changed."""
-        box = {name: getattr(self, name) for name in ("vms", "bindings", "broken", "stuck")}
-        (self.bin / "box.json").write_text(json.dumps(box))
+        host = {name: getattr(self, name) for name in ("vms", "bindings", "broken", "stuck")}
+        (self.bin / "host.json").write_text(json.dumps(host))
         ip = self.bin / "ip"
         ip.write_text(f"#!/bin/sh\necho '{json.dumps(self.links)}'\n")
         ip.chmod(0o755)
@@ -192,7 +192,7 @@ def make_key(path: Path) -> None:
 
 
 def install(program: Path, *, config: Path, state: Path, path: str) -> Path:
-    """Puts the Gateway into the file, with a test box's places in the place of the real ones."""
+    """Puts the Gateway into the file, with a test host's places in the place of the real ones."""
     text = (HERE.parent / "horda-gateway").read_text()
     for name, value in (("CONFIG", config), ("STATE", state), ("PATH", path)):
         text, found = re.subn(rf'^{name} = ".*"$', f'{name} = "{value}"', text, flags=re.MULTILINE)

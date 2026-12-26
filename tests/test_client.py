@@ -1,4 +1,4 @@
-"""tests/bin/client against the real Gateway, behind an sshd that stands for the box's own."""
+"""tests/bin/client against the real Gateway, behind an sshd that stands for the host's own."""
 
 import getpass
 import json
@@ -11,25 +11,25 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from box import NOBODY, PHONE, WEB, Box
+from host import NOBODY, PHONE, WEB, Host
 
 CLIENT = Path(__file__).parent / "bin" / "client"
 
 
 class Client:
-    def __init__(self, box: Box) -> None:
-        self.box = box
-        self.sockets = box.folder / "run"
+    def __init__(self, host: Host) -> None:
+        self.host = host
+        self.sockets = host.folder / "run"
         self.sockets.mkdir()
         self.environment = {
             **os.environ,
-            "XDG_STATE_HOME": str(box.folder / "client"),
+            "XDG_STATE_HOME": str(host.folder / "client"),
             "XDG_RUNTIME_DIR": str(self.sockets),
         }
         key = subprocess.run([CLIENT, "key"], env=self.environment, capture_output=True, check=True)
-        authorized = box.folder / "clients"
+        authorized = host.folder / "clients"
         authorized.write_bytes(key.stdout)
-        self.options = ["-p", str(box.listen(authorized)), "-l", getpass.getuser()]
+        self.options = ["-p", str(host.listen(authorized)), "-l", getpass.getuser()]
 
     def argv(self, *words: str, up: bool = False) -> list[str]:
         """The client's command, with its options given first, as in `argv("-q", "report")`."""
@@ -45,8 +45,8 @@ class Client:
 
 
 @pytest.fixture
-def client(box: Box) -> Iterator[Client]:
-    yield Client(box)
+def client(host: Host) -> Iterator[Client]:
+    yield Client(host)
 
 
 OK = b'{"ok": true}\n'
@@ -60,14 +60,14 @@ def test_a_vm_goes_by_its_name_or_its_uuid(client: Client) -> None:
         assert client.ask("run", vm, "echo 'a  b'; exit 7") == (7, OK + b"a  b\n", b"")
     assert client.ask("run", "web", "echo", "one", "two") == (0, OK + b"one two\n", b"")
     # Only the name took a report.
-    assert client.box.asked().count("list --all --uuid --name") == 2
+    assert client.host.asked().count("list --all --uuid --name") == 2
 
 
 def test_a_name_with_spaces_and_quotes(client: Client) -> None:
-    client.box.vms[PHONE]["name"] = name = """my "old" one's é"""
-    client.box.save()
+    client.host.vms[PHONE]["name"] = name = """my "old" one's é"""
+    client.host.save()
     assert client.ask("shutdown", name) == (0, OK, b"")
-    assert client.box.asked()[-1] == f"shutdown {PHONE}"
+    assert client.host.asked()[-1] == f"shutdown {PHONE}"
 
 
 def test_a_name_that_no_vm_has(client: Client) -> None:
@@ -76,24 +76,24 @@ def test_a_name_that_no_vm_has(client: Client) -> None:
 
 
 def test_what_keeps_a_name_from_being_looked_up(client: Client) -> None:
-    client.box.broken = "failed to connect to the hypervisor"
-    client.box.save()
+    client.host.broken = "failed to connect to the hypervisor"
+    client.host.save()
     status, output, errors = client.ask("start", "web")
     assert (status, output) == (1, b"") and b"failed to connect to the hypervisor" in errors
-    client.box.config.unlink()
+    client.host.config.unlink()
     status, output, errors = client.ask("start", "web")
     assert (status, output) == (1, b"") and errors.startswith(b"client: ")
-    assert str(client.box.config).encode() in errors
-    (client.box.folder / "clients").write_text("")
+    assert str(client.host.config).encode() in errors
+    (client.host.folder / "clients").write_text("")
     status, output, errors = client.ask("start", "web")
     assert (status, output) == (255, b"") and b"Permission denied" in errors
 
 
-def test_one_argument_goes_to_the_box_as_it_is(client: Client) -> None:
+def test_one_argument_goes_to_the_host_as_it_is(client: Client) -> None:
     for request in ("start web", "id", f"start {WEB}\nid"):
         status, output, _ = client.ask(request)
         assert (status, json.loads(output)["error"]) == (1, "BAD_REQUEST")
-    assert client.box.asked() == []
+    assert client.host.asked() == []
 
 
 # --- -q, in the place of a program ------------------------------------------------------------
@@ -112,20 +112,20 @@ def test_quiet_has_the_gateways_error_on_stderr(client: Client) -> None:
     assert (status, output, json.loads(errors)["error"]) == (1, b"", "NO_SUCH_VM")
 
 
-def test_quiet_when_the_box_lets_nobody_in(client: Client) -> None:
-    (client.box.folder / "clients").write_text("")
+def test_quiet_when_the_host_lets_nobody_in(client: Client) -> None:
+    (client.host.folder / "clients").write_text("")
     status, output, errors = client.ask("-q", "run", WEB, "id")
     assert (status, output) == (255, b"") and b"Permission denied" in errors
 
 
 def test_ssh_goes_through_a_port(client: Client) -> None:
     """To the VM's own sshd, which here is on the port that the stand-in for ssh has."""
-    config = (client.box.folder / "vm-config").read_text()
+    config = (client.host.folder / "vm-config").read_text()
     number = config.partition("Port ")[2].split()[0]
     proxy = " ".join(client.argv("-q", "port", "web", number))
     options = ["UserKnownHostsFile=/dev/null", "StrictHostKeyChecking=no", "LogLevel=ERROR"]
     options += ["BatchMode=yes", "IdentityAgent=none", f"ProxyCommand={proxy}"]
-    ssh = ["/usr/bin/ssh", "-F", "none", "-i", str(client.box.state / "id_ed25519")]
+    ssh = ["/usr/bin/ssh", "-F", "none", "-i", str(client.host.state / "id_ed25519")]
     ssh += [word for option in options for word in ("-o", option)]
     done = subprocess.run(
         [*ssh, "web", "echo through; exit 7"],
@@ -142,7 +142,7 @@ def test_sftp_goes_through_a_run(client: Client) -> None:
     server = next(each for each in servers if Path(each).exists())
     sftp = shutil.which("sftp")
     assert sftp is not None
-    here, there = client.box.folder / "here", client.box.folder / "there"
+    here, there = client.host.folder / "here", client.host.folder / "there"
     here.write_bytes(os.urandom(300_000))
     subprocess.run(
         [sftp, "-q", "-b", "-", "-D", " ".join(client.argv("-q", "run", "web", server))],
@@ -187,7 +187,7 @@ def test_up_lends_its_connection(client: Client) -> None:
         assert up.stdout is not None
         assert json.loads(up.stdout.readline())["version"] == 1
         # Nobody could log in now, so what works goes through the connection that is up.
-        (client.box.folder / "clients").write_text("")
+        (client.host.folder / "clients").write_text("")
         assert client.ask("run", "web", "echo", "shared") == (0, OK + b"shared\n", b"")
         assert client.ask("-q", "run", "web", "echo", "shared") == (0, b"shared\n", b"")
         # A name costs no wait for the next report, which comes every two seconds.
@@ -208,4 +208,4 @@ def test_up_lends_its_connection(client: Client) -> None:
 @pytest.mark.parametrize("words", [[], ["-x", "tower", "report"], ["up", "-q", "tower"], ["tower"]])
 def test_a_wrong_call_shows_the_help(client: Client, words: list[str]) -> None:
     done = subprocess.run([CLIENT, *words], env=client.environment, capture_output=True, text=True)
-    assert done.returncode == 2 and "tests/bin/client up [OPTION...] BOX" in done.stdout
+    assert done.returncode == 2 and "tests/bin/client up [OPTION...] HOST" in done.stdout

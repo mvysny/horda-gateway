@@ -1,12 +1,12 @@
 #!/bin/sh
-# Puts the Gateway on this box, or adds the key of one more Client to it. Run it with sudo, from the
+# Puts the Gateway on this host, or adds the key of one more Client to it. Run it with sudo, from the
 # folder that has horda-gateway:
 #
 #     sudo ./setup LOGIN ['KEY']
 #
 # LOGIN is the user that the Gateway logs in as in the VMs, and KEY a Client's public key, one line.
-# Without a KEY it adds no Client, so a box can be set up before there is one. It makes the user
-# `horda`, whom sshd ties to the Gateway, the box's own key for its VMs, and /etc/horda-gateway.toml,
+# Without a KEY it adds no Client, so a host can be set up before there is one. It makes the user
+# `horda`, whom sshd ties to the Gateway, the host's own key for its VMs, and /etc/horda-gateway.toml,
 # which it leaves alone if it is there. It prints each step before it does it, and at the end what is
 # left to do.
 set -eu
@@ -26,7 +26,7 @@ say() { printf '* %s\n' "$*"; }
 login=$1
 from=$(dirname "$0")
 [ "$(id -u)" -eq 0 ] || die "needs root: run it with sudo"
-say "Checking what was given and what this box has"
+say "Checking what was given and what this host has"
 # Neither with grep, which looks at each line, nor with echo, which may make two lines of one.
 case $login in
     ''|[!A-Za-z0-9_]*|*[!A-Za-z0-9_.-]*) die "'$login' is not a user's name" ;;
@@ -35,19 +35,19 @@ esac
 if [ $# -eq 2 ]; then
     key=$2
     [ "$(printf '%s\n' "$key" | wc -l)" -eq 1 ] || die "the key has to be one line"
-    # No options before it: they would be the box's rules, set by whoever sent the key.
+    # No options before it: they would be the host's rules, set by whoever sent the key.
     printf '%s\n' "$key" | grep -Eq '^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+ [A-Za-z0-9+/=]+( |$)' ||
         die "that is no public key"
     fingerprint=$(printf '%s\n' "$key" | ssh-keygen -l -f -) || die "that is no public key"
 fi
 for each in virsh ip python3 ssh sshd ssh-keygen; do
-    command -v "$each" >/dev/null || die "this box has no $each"
+    command -v "$each" >/dev/null || die "this host has no $each"
 done
 python3 -c 'import tomllib' 2>/dev/null || die "the Gateway needs Python 3.11 or newer"
-getent group libvirt >/dev/null || die "this box has no group libvirt"
+getent group libvirt >/dev/null || die "this host has no group libvirt"
 home=$(getent passwd horda | cut -d: -f6)
 [ -z "$home" ] || [ "$home" = "$STATE" ] ||
-    die "this box has a user horda already, who isn't the Gateway's: their home is $home"
+    die "this host has a user horda already, who isn't the Gateway's: their home is $home"
 # Tailscale's own ssh server answers in sshd's place on the Tailscale address, and neither the file
 # below nor the list of keys holds there.
 if command -v tailscale >/dev/null && tailscale debug prefs 2>/dev/null | grep -q '"RunSSH": *true'; then
@@ -64,7 +64,7 @@ sshd=
 for each in sshd ssh; do
     if systemctl -q is-active "$each.service"; then sshd=$each.service; break; fi
 done
-[ -n "$sshd" ] || die "sshd doesn't run on this box: start it first"
+[ -n "$sshd" ] || die "sshd doesn't run on this host: start it first"
 
 say "Installing the Gateway as $PROGRAM"
 install -m 755 "$from/horda-gateway" "$PROGRAM"
@@ -77,7 +77,7 @@ Match User horda
   ForceCommand $PROGRAM
   AuthorizedKeysFile $KEYS
   AuthenticationMethods publickey
-  # No key but those of the list, whatever else the box takes keys from for its other users.
+  # No key but those of the list, whatever else the host takes keys from for its other users.
   AuthorizedKeysCommand none
   TrustedUserCAKeys none
   DisableForwarding yes
@@ -116,9 +116,9 @@ usermod -aG libvirt -p '*' horda
 say "Making sure that $STATE is there, for horda alone"
 install -d -m 700 -o horda -g horda "$STATE" "$STATE/masters"
 if [ -e "$STATE/id_ed25519" ]; then
-    say "The box's own key for its VMs is there already, and stays: $STATE/id_ed25519"
+    say "The host's own key for its VMs is there already, and stays: $STATE/id_ed25519"
 else
-    say "Making the box's own key for its VMs: $STATE/id_ed25519"
+    say "Making the host's own key for its VMs: $STATE/id_ed25519"
     ssh-keygen -q -t ed25519 -N '' -C "horda@$(uname -n)" -f "$STATE/id_ed25519"
     chown horda:horda "$STATE/id_ed25519" "$STATE/id_ed25519.pub"
 fi
@@ -170,7 +170,7 @@ echo "Or put this line into ~/.ssh/authorized_keys of $login in each VM by hand:
 echo
 cat "$STATE/id_ed25519.pub"
 echo
-echo "When a Client, such as Horda, asks about this box's key, it has to be this one:"
+echo "When a Client, such as Horda, asks about this host's key, it has to be this one:"
 echo
 # The first kind that sshd has here, in the order in which Horda picks the one it shows.
 for kind in ed25519 ecdsa rsa; do
@@ -182,5 +182,5 @@ done
 if ! grep -q '^[^#]' "$KEYS"; then
     echo
     echo "No Client can log in yet. To let one in, run this again with its key: sudo ./setup $1 'KEY'"
-    echo "README.md has how to try the box by hand, with a Client that comes with the Gateway."
+    echo "README.md has how to try the host by hand, with a Client that comes with the Gateway."
 fi

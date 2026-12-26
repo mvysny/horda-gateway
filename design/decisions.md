@@ -14,16 +14,16 @@ comments it touches and delete what they already say.
 
 ## D_script_of_sshd — Why a script that sshd runs, rather than a daemon, or a login of the user's own?
 
-Horda used to log in to a box as its user, who may do anything there, and it sends commands such as
+Horda used to log in to a host as its user, who may do anything there, and it sends commands such as
 `rm -rf` to VMs. The threat is above all its own bugs, more than a Horda that a page or a terminal
-took over: sent to the box by mistake, the Gateway refuses it. Why not a daemon over HTTPS: it would
+took over: sent to the host by mistake, the Gateway refuses it. Why not a daemon over HTTPS: it would
 do the same five things, but the login, the certificates, the terminals and many streams at once
 would be ours to write, on the network and with a right as good as root's, and sshd has them all. It
 would be worth it for a Client in a plain browser or on a phone. Why not Cockpit: a login there is a
 whole session, with a terminal and files, so it holds nothing back. Why not a Gateway that only
 connects, with the Client's own login to each VM inside: it holds the Client to a few commands just
-as well, but leaves a key of every computer in every VM. As it is, a VM accepts one key, its box's,
-and a new computer is one line on each box. The box may read the traffic to its VMs, as it has their
+as well, but leaves a key of every computer in every VM. As it is, a VM accepts one key, its host's,
+and a new computer is one line on each host. The host may read the traffic to its VMs, as it has their
 disks and memory anyway.
 
 ## D_forced_user — Why a user of its own that sshd ties down, rather than `command=` before a key?
@@ -36,40 +36,40 @@ group `libvirt`, so the script is the wall; an account of its own keeps smaller 
 the user's files and from `sudo`. `setup` writes sshd's file before it makes the user, who so never
 exists without it, and asks `sshd -T` whether the file holds, as another file of sshd's may come
 first. That file also turns off sshd's other sources of keys, a command or a certificate authority of
-the box's, so the list is all there is. `setup` leaves alone a user `horda` who was there before,
+the host's, so the list is all there is. `setup` leaves alone a user `horda` who was there before,
 since tying down that account would lock somebody out.
 
-## D_one_user — Why does a key open all of a box's VMs rather than only some of them?
+## D_one_user — Why does a key open all of a host's VMs rather than only some of them?
 
-A box is one user's, with all its VMs, and so is every computer whose key it takes (the owner's call,
+A host is one user's, with all its VMs, and so is every computer whose key it takes (the owner's call,
 2026-12-24). Rights would hold that user back from what is theirs. Why not for the day a laptop or a
 phone is lost: a phone is encrypted and can be erased from afar, a laptop's disk is the user's to
 encrypt, and its line taken out of the list ends the key; a user who minds none of that isn't saved
 by rights either. Why not against a bad Client, which would then lose only the VMs that its key opens:
 that is a gain, but the list would have to say which key opens what, and the script, which is as good
-as root, would have to read and check it at each request. The box is safe without it, and the user
+as root, would have to read and check it at each request. The host is safe without it, and the user
 picks the Clients.
 
-The price is that one bad Client has all the VMs. A box that several people share isn't what the
+The price is that one bad Client has all the VMs. A host that several people share isn't what the
 Gateway is for (the owner's call, same day), so rights would be worth it only for a Client that the
 user trusts less than the others.
 
 ## D_system_vms — Why the VMs of the system's libvirt rather than ones that `horda` or the user owns?
 
 libvirt also runs VMs for a single user, in a *session* of that user's. If the VMs were `horda`'s own,
-it could leave the group `libvirt`, and a hole in the script would cost the VMs but not the box. That
+it could leave the group `libvirt`, and a hole in the script would cost the VMs but not the host. That
 is tempting, and not for today (the owner's call, 2026-12-25):
 
 - **No network that the Gateway takes.** A session has no filters (`R_libvirt_session`), so
-  `D_clean_network` would need another answer, such as a port of the box's for each VM's sshd, or
+  `D_clean_network` would need another answer, such as a port of the host's for each VM's sshd, or
   vsock.
 - **The user's VMs would be out of the user's reach.** Only `horda` may connect to its session, so the
   user's virt-manager wouldn't list them, and to make, change or snapshot one is to work as `horda`. A
-  screen can be had over SPICE or VNC on the box's localhost, but probably without the GPU, and it is
+  screen can be had over SPICE or VNC on the host's localhost, but probably without the GPU, and it is
   wanted most where a desktop app is developed.
 - **QEMU would run as `horda`,** so a VM that breaks out of it has the key to all the others. The
   system's libvirt runs it as a user of its own.
-- **Each box would have to move its VMs,** and to keep the session of a user up who never logs in.
+- **Each host would have to move its VMs,** and to keep the session of a user up who never logs in.
 
 Why not the user's own session: the Gateway would have to run as the user, or become them by `sudo`,
 and the script would then stand before the user's files and their `sudo`, which `D_forced_user` keeps
@@ -78,10 +78,10 @@ away from it.
 The same gain may be had with the VMs where they are, by having libvirt allow `horda` only what the
 Gateway asks for: `design/ideas/limit-horda-with-polkit.md`, tried on Fedora but not adopted yet.
 
-## D_authorize_vms — Why does the admin's own login put the box's key into the VMs, and why apart from `setup`?
+## D_authorize_vms — Why does the admin's own login put the host's key into the VMs, and why apart from `setup`?
 
 By hand it is one edit for each VM, and again for each new one. Something has to get into a VM first,
-and the admin's own ssh does already; a box whose admin has no such login has nothing to stand on.
+and the admin's own ssh does already; a host whose admin has no such login has nothing to stand on.
 Why not in `setup`: that is root, who has neither the admin's keys nor their agent, and it is needed
 again for each new VM, when nothing else is to be set up. Why not in the Gateway: it would be more in
 the one file that is as good as root, and a Client could ask for it. Why not `ssh-copy-id`: it goes
@@ -100,12 +100,12 @@ On libvirt's default network any VM with root can take another's address and ans
 another after each reinstall, which nobody compares with the VM's own screen. So the Gateway takes
 only a VM on a bridge whose every port has `clean-traffic` with an `IP`, where no other port has the
 VM's, and it dials that `IP`, never the lease, which another VM may have asked for. There only the VM
-can answer, and its key needn't be checked. The ports change only by what the box's admin does, never
+can answer, and its key needn't be checked. The ports change only by what the host's admin does, never
 by what a VM does, so a check at each request holds. Why also for a connection that is up: beyond
 the VM's own limit of sessions, ssh connects once more by itself.
 
 A VM elsewhere, as on a bridge to the LAN, is refused. The admin may allow it in the config, for the
-box, as they know the network; a Client isn't asked, since each would have to know it otherwise.
+host, as they know the network; a Client isn't asked, since each would have to know it otherwise.
 
 ## D_shared_connections — Why share connections to a VM, 8 commands on each, and what keeps one VM from holding everything up?
 
@@ -135,7 +135,7 @@ suspended or lost its network kept its commands and their places for hours.
 
 ## D_virsh — Why `virsh`, in as few calls as can be, rather than libvirt's binding for Python?
 
-`virsh` is on every box with libvirt, and the binding is one more package, compiled, in a program
+`virsh` is on every host with libvirt, and the binding is one more package, compiled, in a program
 that is meant to be read. Each start of `virsh` takes longer than what it asks for, some 50 ms, so
 one call has several commands, with an `echo` between them that names what comes next. It is parsed in
 the locale C, as `virsh` translates its words. The Client never gets that output, so its wording may

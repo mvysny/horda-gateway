@@ -1,9 +1,9 @@
 #!/usr/bin/python3 -I
-"""The Gateway: all that Horda's Client reaches on a box. sshd runs it for the user `horda`,
+"""The Gateway: all that Horda's Client reaches on a host. sshd runs it for the user `horda`,
 whatever that login asks for, with the request in SSH_ORIGINAL_COMMAND. It does one of five things
 and ends:
 
-    report                  the box and its VMs, every two seconds, until the Client hangs up
+    report                  the host and its VMs, every two seconds, until the Client hangs up
     start <uuid>            starts a VM
     shutdown <uuid>         asks a VM to shut down
     run <uuid> <command>    runs a command in a VM, with a terminal if the login has one
@@ -15,7 +15,7 @@ What it says itself is JSON, an object to a line, on stdout: `{"ok": true}`, a r
 terminal there is no such line, and an error is its message alone.
 
 `horda` is in the group `libvirt`, which is as good as root, so what this file lets through is what
-the box lets through. Nothing here starts a shell on the box, and of a request only a UUID and a
+the host lets through. Nothing here starts a shell on the host, and of a request only a UUID and a
 port number, each checked, get into a command there; the command of a `run` goes to the VM unread.
 """
 
@@ -185,7 +185,7 @@ def state_of(uuid: str) -> str:
 
 def _no_state(uuid: str, error: str) -> Refusal:
     if "failed to get domain" in error:
-        return Refusal("NO_SUCH_VM", f"this box has no VM {uuid}")
+        return Refusal("NO_SUCH_VM", f"this host has no VM {uuid}")
     return Refusal("LIBVIRT_ERROR", error.strip() or "virsh says nothing about the VM")
 
 
@@ -324,7 +324,7 @@ def network(
     """The VM's address where its network is clean, or None, and what lets another VM pose as it.
 
     Clean means: every port of the VM's bridge has a `clean-traffic` filter with an `IP`, and no
-    other port has the VM's. A bridge to the LAN has the box's NIC among its ports, with no filter,
+    other port has the VM's. A bridge to the LAN has the host's NIC among its ports, with no filter,
     so a VM on one is never clean. Of a VM with more than one network, one clean is enough.
     """
     domain = _xml(parts.get("domain", ""))
@@ -355,7 +355,7 @@ def network(
             continue
         ports = [port for port, master in links if master == bridge]
         if dev not in ports:
-            unclean.append(f"the box doesn't list the ports of {bridge}")
+            unclean.append(f"the host doesn't list the ports of {bridge}")
             continue
         why = []
         for port in ports:
@@ -399,7 +399,7 @@ def _bindings(listed: str) -> dict[str, Binding]:
 
 
 def _links() -> list[tuple[str, str]]:
-    """Each port of a bridge on the box, with its bridge."""
+    """Each port of a bridge on the host, with its bridge."""
     answer = subprocess.run(
         ["ip", "-j", "link", "show"], stdin=subprocess.DEVNULL, capture_output=True, text=True
     )
@@ -549,7 +549,7 @@ def _control(ssh: list[str], what: str) -> bool:
 
 def _connect(ssh: list[str], socket: str, place: Place) -> Refusal | None:
     """Makes the connection, which stays in the background, or says why there is none."""
-    # One left behind, as by a box that lost its power: ssh would connect and listen nowhere, so
+    # One left behind, as by a host that lost its power: ssh would connect and listen nowhere, so
     # each request would make another, and none would ever end.
     with contextlib.suppress(FileNotFoundError):
         os.unlink(socket)
@@ -573,12 +573,12 @@ def _connect(ssh: list[str], socket: str, place: Place) -> Refusal | None:
 
 
 def _no_login(vm: str, login: str, error: str) -> Refusal:
-    # With the methods after it, as in `(publickey)`: without, it is the box that may not connect.
+    # With the methods after it, as in `(publickey)`: without, it is the host that may not connect.
     if "Permission denied (" in error:
         with open(f"{STATE}/id_ed25519.pub") as file:
             key = file.read().strip()
         where = f"~/.ssh/authorized_keys of {login}"
-        message = f"{vm} doesn't let this box in. Put its key into {where} there: {key}"
+        message = f"{vm} doesn't let this host in. Put its key into {where} there: {key}"
         return Refusal("VM_REFUSED_LOGIN", message)
     return Refusal("VM_UNREACHABLE", f"{vm} doesn't answer ssh: {error}")
 

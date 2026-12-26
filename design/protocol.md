@@ -7,7 +7,7 @@ Normative: the script and every Client conform to it. Why it is so is in `decisi
 
 ## Every request
 
-A Client logs in to the box's sshd as `horda`, and ssh's command is the request. There are five:
+A Client logs in to the host's sshd as `horda`, and ssh's command is the request. There are five:
 `report`, `start`, `shutdown`, `run` and `port`.
 
 - One space is between the words. A UUID is in lower case, as `virsh` prints it.
@@ -20,7 +20,7 @@ A Client logs in to the box's sshd as `horda`, and ssh's command is the request.
 - **Instead of the answer to any request there may be an error,** and then the exit status is 1:
 
   ```
-  {"error": "NO_SUCH_VM", "message": "this box has no VM 6f1c…"}
+  {"error": "NO_SUCH_VM", "message": "this host has no VM 6f1c…"}
   ```
 
   `error` is a constant that a Client may act on, and `message` is for the user. The codes are in the
@@ -29,7 +29,7 @@ A Client logs in to the box's sshd as `horda`, and ssh's command is the request.
 
 ## `report`
 
-The box and its VMs. The answer is a stream: one report at once, then another every two seconds or
+The host and its VMs. The answer is a stream: one report at once, then another every two seconds or
 so, until the Client hangs up. The Client asks only once. Each report is one line:
 
 ```
@@ -47,7 +47,7 @@ so, until the Client hangs up. The Client asks only once. Each report is one lin
   runs, `cpu_time` in nanoseconds since it started.
 - `problem`: what `virsh` complained about, or empty. The rest of the report is there all the same,
   but `vms` may be empty or lack some.
-- `cpu_busy` and `cpu_total`: the box's ticks since it booted, over all its `cores`. Two reports give
+- `cpu_busy` and `cpu_total`: the host's ticks since it booted, over all its `cores`. Two reports give
   the load between them.
 - `memory_used` and `memory_total` in bytes; `uptime` in seconds, as `virsh` answered.
 
@@ -122,8 +122,8 @@ Errors: `NO_SUCH_VM`, `VM_NOT_RUNNING`, `NETWORK_NOT_CLEAN`, `VM_UNREACHABLE`, `
 
 ## What a Client should do
 
-- **Share one connection to the box,** as an ssh master does: sshd limits the logins at once.
-- **Not come again by itself after the box refused its key:** sshd shuts out the address that does,
+- **Share one connection to the host,** as an ssh master does: sshd limits the logins at once.
+- **Not come again by itself after the host refused its key:** sshd shuts out the address that does,
   see `R_sshd_logins`.
 
 ## Appendix: the errors
@@ -137,9 +137,9 @@ come from any request, so the commands above don't name them.
 | `CONFIG_ERROR` | `/etc/horda-gateway.toml` is missing or wrong |
 | `INTERNAL_ERROR` | a bug of the Gateway's |
 | `LIBVIRT_ERROR` | `virsh` fails or doesn't answer |
-| `NO_SUCH_VM` | the box has no VM with this UUID |
+| `NO_SUCH_VM` | the host has no VM with this UUID |
 | `VM_NOT_RUNNING` | the VM is off, paused or in another such state, which the message names |
 | `NETWORK_NOT_CLEAN` | another VM could pose as this one, and the config doesn't allow that |
 | `VM_UNREACHABLE` | it has no address yet, doesn't answer ssh, or doesn't finish a login; it may still be booting, so a Client may try again |
-| `VM_REFUSED_LOGIN` | it doesn't take the box's key; the message has the key |
+| `VM_REFUSED_LOGIN` | it doesn't take the host's key; the message has the key |
 | `TOO_MANY` | 400 commands run in the VM already |

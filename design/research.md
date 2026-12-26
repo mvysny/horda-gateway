@@ -36,7 +36,7 @@ marker already says where a claim came from, so the prose doesn't repeat it.
 - With `DisableForwarding yes`, `-W`, `-L` to a port or a unix socket, `-D`, `-R` and `-w` all fail, also on a shared connection; `ForceCommand` takes SFTP's place too. **[verified 2026-12-23, OpenSSH 10.5p1]**
 - Ubuntu starts sshd at the first connection, by `ssh.socket`. Before that `/run/sshd` isn't there, and `sshd -t` fails with `Missing privilege separation directory`. **[verified 2026-12-23, Ubuntu 26.04]**
 
-- `AuthorizedKeysCommand none` and `TrustedUserCAKeys none` in a `Match` block hold against others set for the whole box. **[verified 2026-12-23, OpenSSH 10.2p1]**
+- `AuthorizedKeysCommand none` and `TrustedUserCAKeys none` in a `Match` block hold against others set for the whole host. **[verified 2026-12-23, OpenSSH 10.2p1]**
 
 ## R_long_request — How long may the command be that a client sends to sshd?
 
@@ -50,7 +50,7 @@ marker already says where a claim came from, so the prose doesn't repeat it.
 
 Horda's `design/research.md` has the whole of it, under the same slug.
 
-- On the network `default` without a filter, a VM that takes another's address gets the box's ssh: four of five logins landed on it. With `clean-traffic` and an `IP` it got none. **[verified 2026-12-23, libvirt 12.6.0, Fedora 45]**
+- On the network `default` without a filter, a VM that takes another's address gets the host's ssh: four of five logins landed on it. With `clean-traffic` and an `IP` it got none. **[verified 2026-12-23, libvirt 12.6.0, Fedora 45]**
 - Without an `IP`, the filter takes the first address that the VM sends from, another VM's too. **[verified 2026-12-15, libvirt 12.0.0]**
 - libvirt takes the same `IP` on two ports, and then either VM may use it. **[verified 2026-12-15, same]**
 - `clean-traffic` doesn't look inside a DHCP request, so a VM can get a lease under another's MAC. **[unverified]**
