@@ -1,0 +1,61 @@
+# The Jekyll config of https://mvysny.github.io/horda-gateway/, published by
+# .github/workflows/pages.yml. Theme options: https://just-the-docs.com/docs/configuration/
+#
+# To see it first, at http://127.0.0.1:4000/horda-gateway/, with nothing installed but podman, from the
+# root of the checkout:
+#
+#   podman run --rm -it -e BUNDLE_FROZEN=true --security-opt label=disable -v "$PWD":/gateway:ro \
+#       -p 127.0.0.1:4000:4000 -w /gateway/docs docker.io/library/ruby:3.3 sh -c 'bundle install &&
+#       bundle exec jekyll serve --host 0.0.0.0 --destination /tmp/site --disable-disk-cache'
+title: Horda's Gateway
+description: All that Horda reaches on a host with your VMs, a script that sshd runs, for five requests and nothing else.
+url: https://mvysny.github.io
+baseurl: /horda-gateway
+
+theme: just-the-docs
+plugins:
+  - jekyll-relative-links # page.md links work both on GitHub and on the site
+  - jekyll-seo-tag
+  - jekyll-include-cache
+
+permalink: pretty
+relative_links:
+  enabled: true
+  collections: false
+
+defaults:
+  - scope:
+      path: ""
+      type: pages
+    values:
+      layout: default
+
+sass: # the theme's own Sass trips Dart Sass deprecations; same setting as just-the-docs' own site
+  quiet_deps: true
+  silence_deprecations: ['import']
+
+exclude:
+  - Gemfile
+  - Gemfile.lock
+  - vendor/
+
+search_enabled: true
+heading_anchors: true
+enable_copy_code_button: true
+back_to_top: true
+back_to_top_text: Back to top
+
+aux_links:
+  "Horda":
+    - https://mvysny.github.io/horda/
+  "The Gateway on GitHub":
+    - https://github.com/mvysny/horda-gateway
+
+gh_edit_link: true
+gh_edit_link_text: Edit this page on GitHub
+gh_edit_repository: https://github.com/mvysny/horda-gateway
+gh_edit_branch: master
+gh_edit_source: docs
+gh_edit_view_mode: tree
+
+footer_content: 'Horda&#39;s Gateway is distributed under the <a href="https://github.com/mvysny/horda-gateway/blob/master/LICENSE">MIT license</a>.'

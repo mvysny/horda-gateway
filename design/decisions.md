@@ -49,7 +49,7 @@ that ties `horda`, who is there already and as good as root; and as root it read
 `horda`. Now root leaves that home alone, and there is no undo.
 
 The price: where sshd refuses `sshd.conf`, the admin has to take the file away by hand, and sshd may not
-start again before; and `AllowUsers`, which keeps `horda` out, is only in the README. Why is there still a
+start again before; and `AllowUsers`, which keeps `horda` out, is only in `docs/setup.md`. Why is there still a
 check of so much: each is for something that would otherwise let somebody past the Gateway, lock somebody
 out, or only show later, as a Client that is refused.
 

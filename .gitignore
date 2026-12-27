@@ -3,3 +3,5 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .idea/
+docs/_site/
+docs/.jekyll-cache/

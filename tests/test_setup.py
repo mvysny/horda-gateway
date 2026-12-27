@@ -121,8 +121,8 @@ def user_exists() -> bool:
 
 
 def removal() -> str:
-    """The commands of README.md that take the Gateway away, but for the VMs."""
-    text = (HERE / "README.md").read_text().partition("### Remove it")[2]
+    """The commands of docs/administer.md that take the Gateway away, but for the VMs."""
+    text = (HERE / "docs/administer.md").read_text().partition("## Remove it")[2]
     return text.split("```\n")[3]
 
 
@@ -142,7 +142,7 @@ def holds() -> set[str]:
 
 
 def remove() -> None:
-    """What README.md says, but for the VMs and for sshd. Each, also after one that fails."""
+    """What the manual says, but for the VMs and for sshd. Each, also after one that fails."""
     lines = re.findall(r"^ *sudo (rm|pkill|userdel) (.*?)(?: +#.*| &&)?$", removal(), re.MULTILINE)
     assert len(lines) == 4
     for program, args in lines:

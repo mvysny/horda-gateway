@@ -18,7 +18,8 @@ shuts them down, runs commands in them and passes bytes to their ports, and does
 
 | File | Owns | Loaded |
 |---|---|---|
-| `README.md` | the pitch, who has access, what a host needs, install, administering, trying by hand | — |
+| `README.md` | the pitch and the commands that install it; the rest is a link into `docs/`. `setup` sends its reader to "Settings" there and to how to remove the Gateway, so those two links stay | — |
+| `docs/` | the manual, https://mvysny.github.io/horda-gateway/: what the Gateway protects and what not, who has access, what a host needs, setting it up, trying it by hand, administering it. It says what is in master | lazy |
 | `AGENTS.md` (this) | promises, invariants, the map, conventions, commands | every turn |
 | `design/architecture.md` | the processes and connections, how a request goes through them, what stays on the host, what may be lost and to whom; normative | lazy |
 | `design/protocol.md` | what a Client may ask and what it hears; normative | lazy |
@@ -46,7 +47,7 @@ Every fact lives in exactly one of these; the others link to it.
 ## Module map
 
 - `horda-gateway` — the Gateway.
-- `setup` — puts it on a host, or a newer one in its place, as root: the user, the key, the config, a Client's key; `sshd.conf` — what it gives to sshd. Taking it away is commands in `README.md`, which the tests of `setup` run.
+- `setup` — puts it on a host, or a newer one in its place, as root: the user, the key, the config, a Client's key; `sshd.conf` — what it gives to sshd. Taking it away is commands in `docs/administer.md`, which the tests of `setup` run.
 - `authorize-vms` — puts the host's key into the VMs with the admin's own logins, and checks that the Gateway gets in; loads the installed Gateway as a module, so its names are an interface.
 - `tests/bin/client` — a Client for trying it by hand.
 - `tests/` — pytest: a real sshd as the VM, stand-ins for `virsh` and `ip`. Horda's own tests import `host.py` from here, so its names are an interface.
@@ -54,11 +55,12 @@ Every fact lives in exactly one of these; the others link to it.
 ## Conventions
 
 - **Python 3.11+ on the standard library alone,** `mypy --strict`, type hints everywhere; `setup` and `tests/bin/client` are POSIX `sh`, as Ubuntu's is dash.
-- **`setup` stays simple on purpose,** as its reader runs it as root: from top to bottom, a comment for each step, no options, no undo, nothing for older versions, and no function but `stop`. What would need more goes into `README.md` as a command, or isn't done. See `D_simple_setup`.
+- **`setup` stays simple on purpose,** as its reader runs it as root: from top to bottom, a comment for each step, no options, no undo, nothing for older versions, and no function but `stop`. What would need more goes into `docs/` as a command, or isn't done. See `D_simple_setup`.
 - **A change of what a Client sends or hears changes `design/protocol.md` first,** and `VERSION` if an older Client couldn't go on.
 - **Anything that a review or a host finds gets a test that was seen to fail,** or, where it takes root, a line in `design/testing.md`.
 - **Settings and messages are for the host's admin and the user:** plain words that name the VM.
 - **The words:** a *host* runs the VMs, at first mention a *VM host*; a *Client* is the program that asks, and the computer it runs on is a *client machine*, never "the client".
+- **A link out of `docs/` is a whole URL,** as the site has nothing else of the repository; between its pages it is `page.md`.
 - **Docs and examples use invented names,** the VMs `web` and `phone` on the host `tower`.
 - **Commit to master when a piece of work is done; push only when asked.**
 
@@ -67,6 +69,7 @@ Every fact lives in exactly one of these; the others link to it.
 - `tests/bin/check` — the gate: pytest, mypy, shellcheck, ruff, the doc tripwires; Ubuntu has no ruff. CI runs it on Fedora and Ubuntu (`.github/workflows/ci.yml`).
 - `python3 -m pytest -k hung_up` — only the tests whose name matches.
 - `sudo ./setup LOGIN ['KEY']` — on a throwaway host only, never on a computer of anybody's (`design/testing.md`).
+- `docs/_config.yml` — its head has the command that shows the manual before it is pushed; `.github/workflows/pages.yml` publishes it.
 - `ruff format . horda-gateway authorize-vms` — format the code.
 
 ## Maintenance of this file

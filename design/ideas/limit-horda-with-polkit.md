@@ -191,6 +191,6 @@ is so with the setting and without. A VM that had booted was off after 6 to 7 s,
 
 ## If it is adopted
 
-`setup` writes the rule and the setting; "as good as root" changes in the README, in `AGENTS.md`'s
+`setup` writes the rule and the setting; "as good as root" changes in the README, in `docs/index.md`, in `AGENTS.md`'s
 invariants, in "What may be lost, and to whom" and in the head of `horda-gateway`; steps 3 to 7 go to
 `design/testing.md`; and there is a decision on why polkit.
