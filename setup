@@ -31,6 +31,8 @@ fi
 # What the Gateway needs. Python has tomllib, which reads the settings, from 3.11 on.
 command -v virsh >/dev/null || stop "this host has no virsh"
 command -v ip >/dev/null || stop "this host has no ip"
+command -v ssh >/dev/null || stop "this host has no ssh"
+getent group libvirt >/dev/null || stop "this host has no group libvirt"
 python3 -c 'import tomllib' || stop "the Gateway needs Python 3.11 or newer"
 # A horda who is somebody else would be locked out below.
 case $(getent passwd horda | cut -d: -f6) in
@@ -42,8 +44,10 @@ if tailscale debug prefs 2>/dev/null | grep -q '"RunSSH": *true'; then
     stop "Tailscale's own ssh server is on: tailscale set --ssh=false"
 fi
 # Ubuntu starts sshd at the first connection only, and it can't check its settings before.
+if systemctl -q is-active ssh.socket; then systemctl start ssh; fi
+# An sshd that is off stays off: it would let in this host's other users too.
 # The service is called sshd on Fedora, and ssh on Ubuntu.
-systemctl start sshd 2>/dev/null || systemctl start ssh
+systemctl -q is-active sshd || systemctl -q is-active ssh || stop "sshd doesn't run on this host: start it first"
 # What sshd has now is fine, so whatever is wrong with it below comes from here.
 sshd -t || stop "sshd doesn't take its settings, as they are now"
 
@@ -66,6 +70,12 @@ systemctl reload sshd 2>/dev/null || systemctl reload ssh
 # ready for horda by now, who so is never there without those rules.
 id horda >/dev/null 2>&1 ||
     useradd --system --create-home --home-dir "$home" --shell /bin/sh --groups libvirt --password '*' horda
+# Asked again, as only now sshd knows the groups of horda, for which another file may have rules.
+holds=$(sshd -T -C user=horda,host=localhost,addr=::1)
+grep '^  [A-Z]' sshd.conf | while read -r line; do
+    printf '%s\n' "$holds" | grep -Fqix "$line" ||
+        stop "another file in /etc/ssh keeps this from holding: $line. Mend that, or remove the Gateway, see README.md"
+done
 # The key that the VMs take, unless there is one, and the folder for the connections to them.
 runuser -u horda -- test -e "$home/id_ed25519" ||
     runuser -u horda -- ssh-keygen -q -t ed25519 -N '' -C "horda@$(uname -n)" -f "$home/id_ed25519"

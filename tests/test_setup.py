@@ -64,10 +64,24 @@ def test_what_the_host_has_for_its_other_users_does_not_hold_for_horda(tmp_path:
     assert not want & holds_for("alice")
 
 
+def test_removing_it_leaves_a_horda_who_stays_tied(tmp_path: Path) -> None:
+    """userdel refuses while a process of horda still ends. A stand-in for it, as in a container the
+    real one may not see the process."""
+    asked = tmp_path / "asked"
+    sudo = tmp_path / "sudo"
+    sudo.write_text(f'#!/bin/sh\necho "$*" >> {asked}\n[ "$1" != userdel ] || exit 8\n')
+    sudo.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/bin"}
+    subprocess.run(["sh", "-c", removal()], env=env, check=True)
+    assert "userdel --remove horda" in asked.read_text()
+    assert str(SSHD) not in asked.read_text() and str(PROGRAM) not in asked.read_text()
+
+
 class Setup:
     def __init__(self, folder: Path) -> None:
         self.bin = folder / "bin"
         self.bin.mkdir()
+        self.path = f"{self.bin}:/usr/bin:/usr/sbin"
         # A container has no systemd, and nothing here needs a VM.
         for name in ("systemctl", "virsh", "ip"):
             self.program_is(name, "exit 0")
@@ -76,8 +90,15 @@ class Setup:
         (self.bin / name).write_text(f"#!/bin/sh\n{script}\n")
         (self.bin / name).chmod(0o755)
 
+    def has_no(self, name: str) -> None:
+        for each in [*Path("/usr/bin").iterdir(), *Path("/usr/sbin").iterdir()]:
+            link = self.bin / each.name
+            if each.name != name and not link.exists() and not link.is_symlink():
+                link.symlink_to(each)
+        self.path = str(self.bin)
+
     def run(self, *args: str, umask: int = 0o022) -> subprocess.CompletedProcess[str]:
-        env = {"PATH": f"{self.bin}:/usr/bin:/usr/sbin"}
+        env = {"PATH": self.path}
         command = [str(HERE / "setup"), *args]
         return subprocess.run(command, env=env, capture_output=True, text=True, umask=umask)
 
@@ -99,6 +120,12 @@ def user_exists() -> bool:
     return True
 
 
+def removal() -> str:
+    """The commands of README.md that take the Gateway away, but for the VMs."""
+    text = (HERE / "README.md").read_text().partition("### Remove it")[2]
+    return text.split("```\n")[3]
+
+
 def nothing_is_there() -> bool:
     files = (HOME, PROGRAM, SSHD, CONFIG, CLIENTS)
     return not (user_exists() or any(each.exists() for each in files))
@@ -115,9 +142,8 @@ def holds() -> set[str]:
 
 
 def remove() -> None:
-    """What README.md says, but for the VMs and for sshd."""
-    text = (HERE / "README.md").read_text().partition("### Remove it")[2]
-    lines = re.findall(r"^sudo (rm|pkill|userdel) (.*?)(?: +#.*)?$", text, re.MULTILINE)
+    """What README.md says, but for the VMs and for sshd. Each, also after one that fails."""
+    lines = re.findall(r"^ *sudo (rm|pkill|userdel) (.*?)(?: +#.*| &&)?$", removal(), re.MULTILINE)
     assert len(lines) == 4
     for program, args in lines:
         subprocess.run([program, *args.split()], capture_output=True)
@@ -233,6 +259,40 @@ def test_tailscales_ssh_server_stops_it(setup: Setup) -> None:
 
 
 @throwaway
+def test_without_ssh_or_libvirts_group_it_stops(setup: Setup) -> None:
+    subprocess.run(["groupdel", "libvirt"], check=True)
+    setup.stops("no group libvirt")
+    setup.has_no("ssh")
+    setup.stops("no ssh")
+    assert nothing_is_there()
+
+
+@throwaway
+def test_an_sshd_that_is_off_stays_off(setup: Setup, tmp_path: Path) -> None:
+    asked = tmp_path / "asked"
+    setup.program_is("systemctl", f'echo "$*" >> {asked}\nexit 3')
+    setup.stops("sshd doesn't run")
+    assert "start" not in asked.read_text() and nothing_is_there()
+
+
+@throwaway
+def test_an_sshd_that_waits_for_a_connection_is_started(setup: Setup, tmp_path: Path) -> None:
+    """As Ubuntu's, whose service is called ssh."""
+    up = tmp_path / "up"
+    setup.program_is(
+        "systemctl",
+        f"""case "$*" in
+            "-q is-active ssh.socket") ;;
+            "start ssh") touch {up} ;;
+            "-q is-active ssh" | "reload ssh") [ -e {up} ] ;;
+            *) exit 3 ;;
+        esac""",
+    )
+    setup.works("alice", ONE)
+    assert up.exists()
+
+
+@throwaway
 def test_an_sshd_that_is_broken_already_stops_it(setup: Setup) -> None:
     OTHERS.write_text("NoSuchWord yes\n")
     setup.stops("as they are now")
@@ -247,6 +307,13 @@ def test_another_file_that_overrides_it_stops_it_before_there_is_a_user(
     OTHERS.write_text(f"Match User horda\n  {line}\n")
     setup.stops("keeps this from holding")
     assert not user_exists() and not CLIENTS.exists()
+
+
+@throwaway
+def test_rules_for_a_group_of_horda_stop_it_before_a_client_gets_in(setup: Setup) -> None:
+    OTHERS.write_text("Match Group libvirt\n  ForceCommand /bin/other\n")
+    setup.stops("keeps this from holding")
+    assert user_exists() and not CLIENTS.exists()
 
 
 @throwaway

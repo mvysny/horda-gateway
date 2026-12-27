@@ -33,6 +33,8 @@ marker already says where a claim came from, so the prose doesn't repeat it.
 ## R_sshd_config — How do sshd's files apply, and how do Fedora and Ubuntu start it?
 
 - `sshd -T -C user=…` prints what holds for a user, also one who doesn't exist yet. OpenSSH 10.5 prints the keywords as its manual has them, 10.2 in lower case. **[verified 2026-12-23, OpenSSH 10.5p1 and 10.2p1]**
+- For a user who doesn't exist yet, `sshd -T` passes over each `Match Group`, and for any user it tells only what holds for the address that it is asked about. **[verified 2026-12-27, Fedora 45]**
+- `userdel` refuses with status 8 while a process of the user runs, also one that `pkill` has just asked to end. In a container without `CAP_SYS_PTRACE` it doesn't see the process, and removes the user. **[verified 2026-12-27, Fedora 45 and Ubuntu 26.04]**
 - With `DisableForwarding yes`, `-W`, `-L` to a port or a unix socket, `-D`, `-R` and `-w` all fail, also on a shared connection; `ForceCommand` takes SFTP's place too. **[verified 2026-12-23, OpenSSH 10.5p1]**
 - Ubuntu starts sshd at the first connection, by `ssh.socket`. Before that `/run/sshd` isn't there, and `sshd -t` fails with `Missing privilege separation directory`. **[verified 2026-12-23, Ubuntu 26.04]**
 

@@ -54,6 +54,8 @@ login that can only open a pull request.
 - Tailscale's own ssh server off (`tailscale set --ssh=false`): it would let `horda` past the
   Gateway. The setup looks for it.
 - If its sshd has `AllowUsers` or `AllowGroups`, `horda` among them.
+- No `Match Address` or `Match Host` in its sshd's files that covers `horda` too: it may come before
+  the Gateway's rules, and the setup, which asks sshd about `localhost` only, wouldn't see it.
 
 ## Install
 
@@ -213,12 +215,14 @@ Then the rest:
 ```
 sudo rm /etc/ssh/horda_authorized_keys    # no Client can log in again
 sudo pkill -u horda                       # ends all connections, also those to the VMs
-sudo userdel --remove horda
-sudo rm /etc/ssh/sshd_config.d/10-horda-gateway.conf /etc/horda-gateway.toml /usr/local/bin/horda-gateway
+sudo userdel --remove horda &&
+    sudo rm /etc/ssh/sshd_config.d/10-horda-gateway.conf /etc/horda-gateway.toml /usr/local/bin/horda-gateway
 sudo systemctl reload sshd                # ssh on Ubuntu
 ```
 
-In this order, so that nobody can log in as a `horda` who isn't tied to the Gateway any more.
+In this order, so that nobody can log in as a `horda` who isn't tied to the Gateway any more. If
+`userdel` says that a process still uses `horda`, it left the user and the files there: go on from
+`pkill` again.
 
 What a Client may ask and what it hears is in [design/protocol.md](design/protocol.md).
 

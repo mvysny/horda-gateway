@@ -59,7 +59,8 @@ stand-in for `virsh`; `host.sh` makes none with VMs inside.
   new connection and print nothing of ssh's.
 - **`setup`,** whose tests have no systemd: on Fedora with SELinux, where `restorecon -nvR` finds nothing to
   change in `/etc/ssh`, `/usr/local/bin` and `/var/lib/horda` after it, and on Ubuntu with only
-  `ssh.socket` up. An update of the version before, with a Client that is let in: it still is.
+  `ssh.socket` up. With sshd off, it says so and sshd stays off. An update of the version before, with a
+  Client that is let in: it still is.
 - **`authorize-vms`,** whose tests have a stand-in for sudo: at a terminal and without one, with a sudo
   that asks for a password, with a VM's login whose shell is fish, with `--remove` at the end. On
   Fedora, `ls -Z ~/.ssh` in the VM shows `ssh_home_t` after each.
