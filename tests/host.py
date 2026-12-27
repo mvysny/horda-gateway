@@ -1,7 +1,7 @@
 """A host for tests, with the real Gateway on it: its VM is a real sshd on this computer, and only
 `virsh` and `ip` are stand-ins. `Host.listen` puts an sshd in front, which runs the Gateway whatever
-is asked for, as the host's own does. What sshd's file and `setup` do for the user `horda` takes
-root, and is tried on a real host: design/testing.md."""
+is asked for, as the host's own does. What sshd's file and `setup` do is
+in test_setup.py."""
 
 import getpass
 import json

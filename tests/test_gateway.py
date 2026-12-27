@@ -1,6 +1,6 @@
 """The Gateway as sshd runs it: a program with the request in its environment. The VM is a real sshd
 on this computer; only `virsh` and `ip` are stand-ins, and `ssh` is told that sshd's port. What
-sshd's own file and `setup` do takes root, and is tried on a real host: design/testing.md."""
+sshd's own file and `setup` do is in test_setup.py."""
 
 import getpass
 import json

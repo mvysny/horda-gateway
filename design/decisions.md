@@ -35,10 +35,22 @@ sshd's file and the list of keys are root's, so `horda` can't change them. `hord
 group `libvirt`, so the script is the wall; an account of its own keeps smaller mistakes away from
 the user's files and from `sudo`. `setup` writes sshd's file before it makes the user, who so never
 exists without it, and asks `sshd -T` whether the file holds, as another file of sshd's may come
-first. If it doesn't hold, the file of before is put back, as on an update the user is there already.
-That file also turns off sshd's other sources of keys, a command or a certificate authority of
-the host's, so the list is all there is. `setup` leaves alone a user `horda` who was there before,
-since tying down that account would lock somebody out.
+first. If it doesn't hold, `setup` stops before it reloads sshd, and leaves the file, which on an update
+ties a user who is there already. That file also turns off sshd's other sources of keys, a command or a
+certificate authority of the host's, so the list is all there is. `setup` leaves alone a user `horda`
+who is somebody else's, since tying down that account would lock somebody out.
+
+## D_simple_setup — Why a `setup` that does so little, rather than one that says each step, repairs and undoes?
+
+It runs as root, so whoever installs the Gateway has to read it as well, and will only if it is short (the
+owner's call, 2026-12-27). The one before was 193 lines. As it undid a failed update, it took away the file
+that ties `horda`, who is there already and as good as root; and as root it read a file in the home of
+`horda`. Now root leaves that home alone, and there is no undo.
+
+The price: where sshd refuses `sshd.conf`, the admin has to take the file away by hand, and sshd may not
+start again before; and `AllowUsers`, which keeps `horda` out, is only in the README. Why is there still a
+check of so much: each is for something that would otherwise let somebody past the Gateway, lock somebody
+out, or only show later, as a Client that is refused.
 
 ## D_one_user — Why does a key open all of a host's VMs rather than only some of them?
 

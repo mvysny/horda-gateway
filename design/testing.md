@@ -10,9 +10,16 @@ heading.
 
 The tests run the real script against a real sshd on this computer, which stands for the VM.
 `virsh` and `ip` are stand-ins. `tests/bin/client` asks through a second sshd, which stands for the
-host's own. Of `setup` they have only the file that it writes for sshd, and what `sshd -T` makes of
-it. So the gate has nothing of the rest of `setup`, SELinux, libvirt's words and filters, or a
-neighbour that turns hostile: those take root and a host.
+host's own. So the gate has nothing of SELinux, systemd, libvirt's words and filters, or a neighbour
+that turns hostile: those take a host.
+
+**`setup` is tested for real,** with the users and the sshd of the computer that it runs on, so only as
+root and with `HORDA_GATEWAY_THROWAWAY=yes`, as in CI's containers; elsewhere it is skipped. In a VM or a
+container without a Gateway:
+
+```
+sudo env HORDA_GATEWAY_THROWAWAY=yes python3 -m pytest tests/test_setup.py
+```
 
 ## A host to break
 
@@ -24,7 +31,7 @@ libvirt and two filtered VMs inside, `web` and `phone`. Its header has the rest.
 host.sh create my-host                             # once, some 5 minutes
 vm.sh reset my-host host                            # before each round
 host.sh start my-host web; host.sh start my-host phone
-tar -cf - horda-gateway setup authorize-vms | vm.sh ssh my-host 'tar -xf -'
+tar -cf - horda-gateway setup sshd.conf authorize-vms | vm.sh ssh my-host 'tar -xf -'
 vm.sh ssh my-host "sudo ./setup \$USER '$(tests/bin/client key)'"
 vm.sh ssh my-host ./authorize-vms                  # the host has a login to its VMs already
 tests/bin/client -p "$(host.sh port my-host)" localhost report
@@ -50,13 +57,9 @@ stand-in for `virsh`; `host.sh` makes none with VMs inside.
   is left on the host.
 - **A connection that was killed:** `SIGKILL` for the ssh of `horda`; three more requests share one
   new connection and print nothing of ssh's.
-- **`setup`,** on Ubuntu too, whose `sh` is dash: with only `ssh.socket` up, without a key, a
-  second time with one and a third without, with an empty key, with an `AuthorizedKeysCommand` for
-  the whole host, with a list whose last line has no end, with a login and a key of two lines, with a
-  user `horda` of somebody else's. Also a first and a second time while another file of sshd's is broken,
-  and while one that comes first has a `ForceCommand` for `horda`: `setup` stops, the first time without a
-  file and a user, the second with the file as it was, and `sshd -T -C user=horda,host=h,addr=::1` has the
-  Gateway once the other file is gone.
+- **`setup`,** whose tests have no systemd: on Fedora with SELinux, where `restorecon -nvR` finds nothing to
+  change in `/etc/ssh`, `/usr/local/bin` and `/var/lib/horda` after it, and on Ubuntu with only
+  `ssh.socket` up. An update of the version before, with a Client that is let in: it still is.
 - **`authorize-vms`,** whose tests have a stand-in for sudo: at a terminal and without one, with a sudo
   that asks for a password, with a VM's login whose shell is fish, with `--remove` at the end. On
   Fedora, `ls -Z ~/.ssh` in the VM shows `ssh_home_t` after each.

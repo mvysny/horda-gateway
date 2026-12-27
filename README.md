@@ -53,6 +53,7 @@ login that can only open a pull request.
   VMs' sshd take no passwords at all (`PasswordAuthentication no`).
 - Tailscale's own ssh server off (`tailscale set --ssh=false`): it would let `horda` past the
   Gateway. The setup looks for it.
+- If its sshd has `AllowUsers` or `AllowGroups`, `horda` among them.
 
 ## Install
 
@@ -69,8 +70,9 @@ there as on the host; if not, put the VMs' one in its place, here and below. A s
 user goes into the settings, see "Settings".
 
 The setup makes the user `horda`, the host's own key for its VMs, `/etc/horda-gateway.toml` and a file
-of sshd's, and asks sshd whether that file holds. It prints each step, and at the end the fingerprint
-of the host's sshd, to compare with the one that Horda shows later.
+of sshd's, and asks sshd whether that file holds. It is short and simple on purpose: read it first,
+and `sshd.conf`, which is that file. At the end it prints the fingerprint of the host's sshd, to
+compare with the one that Horda shows later.
 
 `authorize-vms` then lets the Gateway into the VMs that run, see "Let the Gateway into the VMs".
 
@@ -209,13 +211,14 @@ First take the host's key out of the VMs, which have to run for that:
 Then the rest:
 
 ```
-sudo rm /etc/ssh/sshd_config.d/10-horda-gateway.conf /etc/ssh/horda_authorized_keys
-sudo pkill -u horda; sudo userdel horda
-sudo systemctl reload sshd    # ssh on Ubuntu
-sudo rm -r /var/lib/horda /etc/horda-gateway.toml /usr/local/bin/horda-gateway
+sudo rm /etc/ssh/horda_authorized_keys    # no Client can log in again
+sudo pkill -u horda                       # ends all connections, also those to the VMs
+sudo userdel --remove horda
+sudo rm /etc/ssh/sshd_config.d/10-horda-gateway.conf /etc/horda-gateway.toml /usr/local/bin/horda-gateway
+sudo systemctl reload sshd                # ssh on Ubuntu
 ```
 
-In this order: without sshd's file, a key still in the list would be nobody's login.
+In this order, so that nobody can log in as a `horda` who isn't tied to the Gateway any more.
 
 What a Client may ask and what it hears is in [design/protocol.md](design/protocol.md).
 

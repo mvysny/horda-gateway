@@ -40,12 +40,13 @@ Every fact lives in exactly one of these; the others link to it.
 - **The network is checked at each request,** also for a connection that is up. See `D_clean_network`.
 - **The first line of a `run` or a `port` is the Gateway's,** so that a VM can't pass its words off as the Gateway's.
 - **Whatever waits for a VM ends:** when the Client hangs up, and by itself after a time. See `D_shared_connections`.
+- **As root, `setup` touches nothing in the home of `horda`:** what has to be done there runs as `horda`.
 - **The journal never gets a command's text,** which may hold a secret.
 
 ## Module map
 
 - `horda-gateway` — the Gateway.
-- `setup` — puts it on a host, as root: the user, sshd's file, the keys, the config.
+- `setup` — puts it on a host, or a newer one in its place, as root: the user, the key, the config, a Client's key; `sshd.conf` — what it gives to sshd. Taking it away is commands in `README.md`, which the tests of `setup` run.
 - `authorize-vms` — puts the host's key into the VMs with the admin's own logins, and checks that the Gateway gets in; loads the installed Gateway as a module, so its names are an interface.
 - `tests/bin/client` — a Client for trying it by hand.
 - `tests/` — pytest: a real sshd as the VM, stand-ins for `virsh` and `ip`. Horda's own tests import `host.py` from here, so its names are an interface.
@@ -53,6 +54,7 @@ Every fact lives in exactly one of these; the others link to it.
 ## Conventions
 
 - **Python 3.11+ on the standard library alone,** `mypy --strict`, type hints everywhere; `setup` and `tests/bin/client` are POSIX `sh`, as Ubuntu's is dash.
+- **`setup` stays simple on purpose,** as its reader runs it as root: from top to bottom, a comment for each step, no options, no undo, nothing for older versions, and no function but `stop`. What would need more goes into `README.md` as a command, or isn't done. See `D_simple_setup`.
 - **A change of what a Client sends or hears changes `design/protocol.md` first,** and `VERSION` if an older Client couldn't go on.
 - **Anything that a review or a host finds gets a test that was seen to fail,** or, where it takes root, a line in `design/testing.md`.
 - **Settings and messages are for the host's admin and the user:** plain words that name the VM.
