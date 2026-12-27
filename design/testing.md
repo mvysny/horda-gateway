@@ -53,7 +53,10 @@ stand-in for `virsh`; `host.sh` makes none with VMs inside.
 - **`setup`,** on Ubuntu too, whose `sh` is dash: with only `ssh.socket` up, without a key, a
   second time with one and a third without, with an empty key, with an `AuthorizedKeysCommand` for
   the whole host, with a list whose last line has no end, with a login and a key of two lines, with a
-  user `horda` of somebody else's.
+  user `horda` of somebody else's. Also a first and a second time while another file of sshd's is broken,
+  and while one that comes first has a `ForceCommand` for `horda`: `setup` stops, the first time without a
+  file and a user, the second with the file as it was, and `sshd -T -C user=horda,host=h,addr=::1` has the
+  Gateway once the other file is gone.
 - **`authorize-vms`,** whose tests have a stand-in for sudo: at a terminal and without one, with a sudo
   that asks for a password, with a VM's login whose shell is fish, with `--remove` at the end. On
   Fedora, `ls -Z ~/.ssh` in the VM shows `ssh_home_t` after each.

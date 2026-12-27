@@ -71,6 +71,9 @@ install -m 755 "$from/horda-gateway" "$PROGRAM"
 
 # sshd's file comes before the user, who so never exists without it.
 say "Writing $SSHD, which ties the user 'horda' to the Gateway"
+# On an update there is a user already, whom the file ties: one that fails the checks below gives way to it.
+before=
+if [ -e "$SSHD" ]; then before=$(mktemp); cat "$SSHD" > "$before"; fi
 cat > "$SSHD" <<END
 # Written by the setup of Horda's Gateway. Whatever key logs in as horda, the Gateway is what runs.
 Match User horda
@@ -88,16 +91,20 @@ Match User horda
   ClientAliveCountMax 4
 END
 chmod 644 "$SSHD"
-undo() { rm -f "$SSHD"; die "$*"; }
+undo() {
+    if [ -n "$before" ]; then cat "$before" > "$SSHD"; rm -f "$before"; else rm -f "$SSHD"; fi
+    die "$*; $SSHD is as it was before, and sshd wasn't reloaded"
+}
 say "Asking sshd whether that file holds"
-sshd -t || undo "sshd doesn't take $SSHD, which is removed again"
+sshd -t || undo "sshd doesn't take its settings with $SSHD"
 effective=$(sshd -T -C user=horda,host=localhost,addr=127.0.0.1)
 # OpenSSH 10.2 prints the keywords in lower case, 10.5 as in its manual.
 for want in "ForceCommand $PROGRAM" "AuthorizedKeysFile $KEYS" "AuthenticationMethods publickey" \
         "AuthorizedKeysCommand none" "TrustedUserCAKeys none" "DisableForwarding yes"; do
     echo "$effective" | grep -Fqix "$want" ||
-        undo "sshd's other files keep '$want' from holding for horda; $SSHD is removed again"
+        undo "sshd's other files keep '$want' from holding for horda"
 done
+[ -z "$before" ] || rm -f "$before"
 if echo "$effective" | grep -Eqi '^allow(users|groups) '; then
     echo "setup: sshd has AllowUsers or AllowGroups here: they have to let horda in" >&2
 fi
