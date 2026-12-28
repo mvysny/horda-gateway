@@ -1,7 +1,7 @@
 # Horda's Gateway
 
 The Gateway is a script on a *VM host*, or *host* for short: a Linux computer that runs virtual
-machines under libvirt. It is all that [Horda](https://github.com/mvysny/horda) reaches there: sshd
+machines under libvirt. It is all that [Horda](https://horda-ai.de/) reaches there: sshd
 runs it for the user `horda`, whatever that login asks for. It reports the host's VMs, starts and
 shuts them down, runs commands in them and passes bytes to their ports, and does nothing else.
 

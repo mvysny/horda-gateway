@@ -14,7 +14,7 @@ and here of the newest.
 - Linux with libvirt, `virsh`, `ip`, Python 3.11 or newer, and OpenSSH's sshd and ssh.
 - VMs with an sshd each, on a network where no VM can pose as another: every port of the VMs' bridge
   has libvirt's `clean-traffic` filter with an `IP`. Horda's
-  [Hosts](https://mvysny.github.io/horda/hosts/#what-a-host-needs) says how to get there and what the
+  [Hosts](https://horda-ai.de/hosts/#what-a-host-needs) says how to get there and what the
   filter costs. A VM elsewhere is refused, with the reason, unless you allow it in the
   [settings](administer.md#settings).
 - Your own ssh login to each VM from the host, with a key and without a password: that is how the
@@ -113,8 +113,8 @@ it, [shut it out](administer.md#shut-a-client-out).
 
 ## 4. Let Horda in
 
-[Install Horda](https://mvysny.github.io/horda/install/) on the client machine, the one you sit at,
-which may be the host itself. Then [add the host](https://mvysny.github.io/horda/hosts/#add-a-host)
+[Install Horda](https://horda-ai.de/install/) on the client machine, the one you sit at,
+which may be the host itself. Then [add the host](https://horda-ai.de/hosts/#add-a-host)
 there. Horda shows its public key in a command to run on the host, in the checkout, with the key in the
 place of `KEY`:
 
@@ -126,4 +126,4 @@ On a host that has the Gateway already, this only adds the key and leaves the se
 keys alone. Then compare the fingerprint that Horda shows with the one that the setup prints.
 
 What else Horda wants in each VM, such as code-server and tmux, is in its page
-[VMs](https://mvysny.github.io/horda/vms/).
+[VMs](https://horda-ai.de/vms/).

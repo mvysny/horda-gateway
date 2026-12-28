@@ -7,7 +7,7 @@ permalink: /
 # Horda's Gateway
 
 You keep your code, your build tools and your AI agents inside virtual machines, so that a rogue build
-script or a misled agent can't reach anything else. [Horda](https://mvysny.github.io/horda/) opens the
+script or a misled agent can't reach anything else. [Horda](https://horda-ai.de/) opens the
 projects in those VMs as tabs of one window. For that it has to reach the *VM host*, or *host* for
 short: the Linux computer that runs the VMs under libvirt.
 
