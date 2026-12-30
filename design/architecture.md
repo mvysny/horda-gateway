@@ -96,7 +96,8 @@ A host whose systemd kills what a login leaves behind would end it with the logi
 | `/etc/horda-gateway.toml` | the settings | `setup` once, then the admin |
 | `/var/lib/horda/id_ed25519` | the host's key for its VMs | `setup` |
 | `/var/lib/horda/masters/<uuid>.<n>` | the socket of a VM's connection `n` | ssh |
-| `/var/lib/horda/masters/<uuid>.<n>.lock` | held while connection `n` is checked or made; says where it goes, why it failed last and for how long that is the answer | the Gateway |
+| `/var/lib/horda/masters/<uuid>.<n>.lock` | held while connection `n` is checked or made; says where it goes | the Gateway |
+| `/var/lib/horda/masters/<uuid>.lock` | held during a login to the VM, for whichever connection; says why the last one failed and for how long that is the answer | the Gateway |
 | `/var/lib/horda/masters/<uuid>.place<n>` | held by the `run` that has place `n` | the Gateway |
 
 In each VM there is one thing: the host's public key, in `~/.ssh/authorized_keys` of the VM's login.

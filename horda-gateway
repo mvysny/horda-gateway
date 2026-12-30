@@ -501,32 +501,40 @@ def connect(uuid: str, number: int, place: Place) -> list[str]:
     ]
     ssh += [word for option in options for word in ("-o", option)]
     asked = time.monotonic()
-    # The first request connects, and the others wait for it. What the file says is of the one that
-    # had it last: where its connection goes, and why there is none.
+    goes = json.dumps([place.login, place.address])
+    # The first request connects, and the others wait for it. The file says where it goes.
     with open(f"{socket}.lock", "a+") as lock:
+        _lock(lock)
+        lock.seek(0)
+        same = lock.read() == goes
+        up = _control(ssh, "check")
+        if up and not same:
+            _control(ssh, "stop")
+        if not up or not same:
+            _log_in(ssh, socket, uuid, place, asked)
+            lock.truncate(0)
+            lock.write(goes)
+    return [*ssh, "-o", "ControlMaster=no"]
+
+
+def _log_in(ssh: list[str], socket: str, uuid: str, place: Place, asked: float) -> None:
+    """Makes the connection, one at a time for each VM, whose sshd counts the refused logins of all
+    together. The file says why the last login failed, and nothing if it didn't."""
+    with open(f"{STATE}/masters/{uuid}.lock", "a+") as lock:
         _lock(lock)
         lock.seek(0)
         to, failed, holds, code, message = _last(lock.read())
         same = to == [place.login, place.address]
-        up = _control(ssh, "check")
-        if up and not same:
-            _control(ssh, "stop")
-        elif not up and same and failed <= time.monotonic() and asked < failed + holds:
+        if same and failed <= time.monotonic() and asked < failed + holds:
             # It failed while this one waited: if each tried again, the last would wait for all. Or
             # a moment ago, and another try would count against the host.
             raise Refusal(code, message)
-        if not up or not same:
-            refusal = _connect(ssh, socket, place)
-            lock.truncate(0)
-            failure = (
-                [time.monotonic(), refusal.holds, refusal.code, refusal.message]
-                if refusal
-                else [0, 0, "", ""]
-            )
+        refusal = _connect(ssh, socket, place)
+        lock.truncate(0)
+        if refusal:
+            failure = [time.monotonic(), refusal.holds, refusal.code, refusal.message]
             json.dump([[place.login, place.address], *failure], lock)
-            if refusal:
-                raise refusal
-    return [*ssh, "-o", "ControlMaster=no"]
+            raise refusal
 
 
 def _lock(file: IO[str]) -> None:
@@ -543,7 +551,7 @@ def _lock(file: IO[str]) -> None:
 def _last(text: str) -> tuple[list[str], float, float, str, str]:
     try:
         to, failed, holds, code, message = json.loads(text)
-    except ValueError:  # none yet, cut short, or an older Gateway's
+    except ValueError:  # none, or cut short
         return [], 0, 0, "", ""
     return to, failed, holds, code, message
 

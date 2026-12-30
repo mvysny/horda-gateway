@@ -102,8 +102,9 @@ the one file that is as good as root, and a Client could ask for it. Why not `ss
 where the admin's ssh finds the name, not where the Gateway goes, and can't take the key out again.
 
 The check is the installed Gateway's own login, so it also finds a network that isn't clean or a wrong
-login in the settings. It ends the connections that are up first, as those outlive the key, and forgets a refused login, for
-which the Gateway still answers a moment after the key is there (`D_shared_connections`).
+login in the settings. It ends the connections that are up first, as those outlive the key, and forgets
+a refused login, for which the Gateway still answers a moment after the key is there
+(`D_shared_connections`).
 
 A VM whose sshd takes passwords is named and not refused: the Gateway never uses one, so such a VM is
 as safe with it as without. How sshd is asked for that costs no refused login (`R_sshd_logins`).
@@ -138,9 +139,12 @@ a file that the request holds, so it is free again however the request ends.
   in a row (`R_sshd_logins`), the admin's own ssh too, just as they put the key there, and then ssh no
   longer says that the key is missing. A single terminal of Horda's tries again after 0, 1, 2 and 5 s.
   Why here and not in the Clients: sshd counts by address, so the tries of all tabs and all client
-  machines add up, and only the Gateway sees them all. It is kept for each connection by its number,
-  so more than 24 commands at once to a VM without the key can still bring the shut-out. A failure that
-  sshd doesn't count, as where nothing listens yet, isn't kept: a VM that boots gets in at once.
+  machines add up, and only the Gateway sees them all. A failure that sshd doesn't count, as where
+  nothing listens yet, isn't kept: a VM that boots gets in at once.
+- **One login to a VM at a time, for all its connections.** With a pause for each connection, nine
+  commands that came again every second logged in twice per pause, and were shut out after 22 s. So
+  the connections of a burst come up one after another, four for 25 terminals. A connection that is up
+  doesn't wait for that: it has a lock of its own.
 - **A login has 15 s, and a Client that hangs up ends its wait.** ssh's `ConnectTimeout` ends before
   the login itself, so a VM that stalled there kept each request for ever, also those whose Client
   had gone.
