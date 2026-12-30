@@ -125,6 +125,9 @@ Errors: `NO_SUCH_VM`, `VM_NOT_RUNNING`, `NETWORK_NOT_CLEAN`, `VM_UNREACHABLE`, `
 - **Share one connection to the host,** as an ssh master does: sshd limits the logins at once.
 - **Not come again by itself after the host refused its key:** sshd shuts out the address that does,
   see `R_sshd_logins`.
+- **Come again as it likes after a VM did:** for 6 seconds after a refused login the Gateway gives each
+  request to that VM the same error, without another login. So a key that was just put into the VM
+  counts a moment later.
 
 ## Appendix: the errors
 
@@ -140,6 +143,6 @@ come from any request, so the commands above don't name them.
 | `NO_SUCH_VM` | the host has no VM with this UUID |
 | `VM_NOT_RUNNING` | the VM is off, paused or in another such state, which the message names |
 | `NETWORK_NOT_CLEAN` | another VM could pose as this one, and the config doesn't allow that |
-| `VM_UNREACHABLE` | it has no address yet, doesn't answer ssh, or doesn't finish a login; it may still be booting, so a Client may try again |
+| `VM_UNREACHABLE` | it has no address yet, doesn't answer ssh, or ends or doesn't finish a login; it may still be booting, so a Client may try again |
 | `VM_REFUSED_LOGIN` | it doesn't take the host's key; the message has the key |
 | `TOO_MANY` | 400 commands run in the VM already |

@@ -51,6 +51,9 @@ MOST_RUNS = 400
 """At once, in one VM."""
 LOGIN_SECONDS = 15
 """How long a VM may take to let the Gateway in. ssh's own ConnectTimeout ends before the login."""
+REFUSED_SECONDS = 6
+"""How long a refused login is answered for without another. A VM's sshd counts 5 seconds for each,
+and shuts the host out from 15 on (R_sshd_logins)."""
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 REQUEST = re.compile(
@@ -65,10 +68,12 @@ REQUEST = re.compile(
 class Refusal(Exception):
     """Why the Gateway doesn't do what it was asked for."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, holds: float = 0) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.holds = holds
+        """For how many seconds the VM isn't asked again."""
 
 
 # --- the config -----------------------------------------------------------------------------------
@@ -501,18 +506,23 @@ def connect(uuid: str, number: int, place: Place) -> list[str]:
     with open(f"{socket}.lock", "a+") as lock:
         _lock(lock)
         lock.seek(0)
-        to, failed, code, message = _last(lock.read())
+        to, failed, holds, code, message = _last(lock.read())
         same = to == [place.login, place.address]
         up = _control(ssh, "check")
         if up and not same:
             _control(ssh, "stop")
-        elif not up and same and asked < failed <= time.monotonic():
-            # It failed while this one waited. If each tried again, the last would wait for all.
+        elif not up and same and failed <= time.monotonic() and asked < failed + holds:
+            # It failed while this one waited: if each tried again, the last would wait for all. Or
+            # a moment ago, and another try would count against the host.
             raise Refusal(code, message)
         if not up or not same:
             refusal = _connect(ssh, socket, place)
             lock.truncate(0)
-            failure = [time.monotonic(), refusal.code, refusal.message] if refusal else [0, "", ""]
+            failure = (
+                [time.monotonic(), refusal.holds, refusal.code, refusal.message]
+                if refusal
+                else [0, 0, "", ""]
+            )
             json.dump([[place.login, place.address], *failure], lock)
             if refusal:
                 raise refusal
@@ -530,12 +540,12 @@ def _lock(file: IO[str]) -> None:
                 raise BrokenPipeError from None
 
 
-def _last(text: str) -> tuple[list[str], float, str, str]:
+def _last(text: str) -> tuple[list[str], float, float, str, str]:
     try:
-        to, failed, code, message = json.loads(text)
-    except ValueError:  # none yet, or cut short
-        return [], 0, "", ""
-    return to, failed, code, message
+        to, failed, holds, code, message = json.loads(text)
+    except ValueError:  # none yet, cut short, or an older Gateway's
+        return [], 0, 0, "", ""
+    return to, failed, holds, code, message
 
 
 def _control(ssh: list[str], what: str) -> bool:
@@ -579,7 +589,15 @@ def _no_login(vm: str, login: str, error: str) -> Refusal:
             key = file.read().strip()
         where = f"~/.ssh/authorized_keys of {login}"
         message = f"{vm} doesn't let this host in. Put its key into {where} there: {key}"
-        return Refusal("VM_REFUSED_LOGIN", message)
+        return Refusal("VM_REFUSED_LOGIN", message, REFUSED_SECONDS)
+    if not error:
+        # What ssh says, which is nothing, where /run/nologin refuses the login, and sometimes while
+        # sshd shuts the host out.
+        why = "it lets nobody in yet, as while it boots, or shuts this host out for a moment"
+        return Refusal("VM_UNREACHABLE", f"{vm} ends the login: {why}", REFUSED_SECONDS)
+    if re.match(r"kex_exchange_identification: .*(reset by peer|closed by remote host)", error):
+        why = "it shuts this host out for a moment, as after several refused logins"
+        return Refusal("VM_UNREACHABLE", f"{vm} doesn't answer ssh: {why}")
     return Refusal("VM_UNREACHABLE", f"{vm} doesn't answer ssh: {error}")
 
 
