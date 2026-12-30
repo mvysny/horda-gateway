@@ -27,7 +27,9 @@ marker already says where a claim came from, so the prose doesn't repeat it.
 - `MaxSessions 10` and `MaxStartups 10:30:100` are the defaults of Fedora 45 and Ubuntu 26.04. **[verified 2026-12-15, OpenSSH 10.5p1 and 10.2p1]**
 - A session without a terminal counts until its command ends, also after the client hung up: after 12 silent commands whose clients were gone, each new session got `Session open refused by peer`. **[verified 2026-12-23, OpenSSH 10.5p1 and 10.2p1]**
 - A forwarded port is no session, and doesn't count. **[docs, sshd_config(5)]**
-- After refused logins sshd shuts out the address they came from for a while, 20 s after two (`PerSourcePenalties`), other users' logins from there too. **[verified 2026-12-15, OpenSSH 10.2p1]**
+- After refused logins sshd shuts out the address they came from for a while (`PerSourcePenalties`), other users' logins from there too. **[verified 2026-12-15, OpenSSH 10.2p1]**
+- Each refused login, for an unknown key or by `/run/nologin`, adds 5 s to what is left of the address's penalty, and from 15 s on it is shut out: at one try a second the fourth refusal did that, for 16 to 17 s; at one every 3 s the seventh; at one every 5, 6, 8, 10 or 12 s none did within 65 s. Tries during a shut-out don't prolong it. **[verified 2026-12-30, Ubuntu 26.04, OpenSSH 10.2p1]**
+- With `LogLevel=ERROR`, ssh says nothing where `/run/nologin` refuses the login, as while a VM boots. During a shut-out it says `kex_exchange_identification: read: Connection reset by peer`, or nothing. **[verified 2026-12-30, same]**
 - A client that stops without closing its connection stays logged in, with what it runs, as `ClientAliveInterval` is 0 by default. With 15 and a `ClientAliveCountMax` of 4 it was gone within 90 s. **[verified 2026-12-23, OpenSSH 10.5p1]**
 
 ## R_sshd_config — How do sshd's files apply, and how do Fedora and Ubuntu start it?

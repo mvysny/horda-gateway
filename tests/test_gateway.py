@@ -372,6 +372,46 @@ def test_many_requests_to_a_vm_that_does_not_answer_wait_for_one(host: Host) -> 
     assert host.ask(f"run {WEB} true")[0] == 0
 
 
+def test_a_refused_login_is_not_tried_again_at_once(host: Host) -> None:
+    """Else the VM's sshd soon takes no connection from the host, whoever asks for one."""
+    program = host.program.read_text()
+    host.program.write_text(program.replace("REFUSED_SECONDS = 6", "REFUSED_SECONDS = 3"))
+    authorized = host.folder / "authorized"
+    keys = authorized.read_text()
+    authorized.write_text("")
+    first = host.refusal(f"run {WEB} id")
+    failed = time.monotonic()
+    assert first[0] == "VM_REFUSED_LOGIN"
+    authorized.write_text(keys)
+    assert host.refusal(f"run {WEB} id") == host.refusal(f"port {WEB} 22") == first
+    assert host.logins() == 1
+    time.sleep(max(0, failed + 3 - time.monotonic()))
+    assert host.ask(f"run {WEB} echo in") == (0, {"ok": True}, b"in\n")
+    assert host.logins() == 2
+
+
+def test_a_login_that_ends_without_a_word_counts_as_refused(host: Host) -> None:
+    """As one does while the VM boots."""
+    host.logins_do("exit 255")
+    code, message = host.refusal(f"run {WEB} id")
+    assert code == "VM_UNREACHABLE"
+    assert message.startswith("web ends the login: it lets nobody in yet, as while it boots")
+    assert host.refusal(f"run {WEB} id") == (code, message)
+    assert host.logins() == 1
+
+
+@pytest.mark.parametrize(
+    "said", ["read: Connection reset by peer", "Connection closed by remote host"]
+)
+def test_a_vm_that_shuts_the_host_out_is_asked_again(host: Host, said: str) -> None:
+    """That costs nothing, and only so it is known when it is over."""
+    host.logins_do(f"echo 'kex_exchange_identification: {said}' >&2; exit 255")
+    code, message = host.refusal(f"run {WEB} id")
+    assert code == "VM_UNREACHABLE" and "web doesn't answer ssh: it shuts this host out" in message
+    host.logins_do("")
+    assert host.ask(f"run {WEB} true")[0] == 0
+
+
 def test_nobody_waits_for_a_vm_whose_client_hung_up(host: Host) -> None:
     host.logins_do("exec sleep 60")
     first = host.popen(f"run {WEB} id")

@@ -92,7 +92,7 @@ def _look_at(gateway: Any, config: Any, found: dict[str, str]) -> VM:
     try:
         place = gateway.locate(vm.uuid, config)
         vm.login, vm.address = place.login, place.address
-        _stop_connections(gateway, vm.uuid)
+        _forget_connections(gateway, vm.uuid)
         # Not `subprocess.run`, which kills it when the time is over, and so leaves its ssh behind.
         # The end of this block hangs up, as a Client does, and waits for the Gateway to clean up.
         with subprocess.Popen(
@@ -121,9 +121,10 @@ def _look_at(gateway: Any, config: Any, found: dict[str, str]) -> VM:
     return vm
 
 
-def _stop_connections(gateway: Any, uuid: str) -> None:
-    """Else a connection that is up would let the Gateway in for minutes after the key is gone. What
-    runs on one goes on."""
+def _forget_connections(gateway: Any, uuid: str) -> None:
+    """Else a connection that is up would let the Gateway in for minutes after the key is gone, and
+    a login refused before the key was there would still be answered for. What runs on a connection
+    goes on."""
     for path in Path(gateway.STATE, "masters").glob(f"{uuid}.*"):
         if path.is_socket():
             # As the Gateway does it: where the connection is stuck, ssh would log in by itself.
@@ -131,12 +132,14 @@ def _stop_connections(gateway: Any, uuid: str) -> None:
             stop = ["ssh", "-F", "none", "-S", str(path), "-o", "ProxyCommand=false"]
             stop += ["-o", "ConnectTimeout=5", "-O", "stop", "vm"]
             subprocess.run(stop, stdin=subprocess.DEVNULL, capture_output=True)
+        elif path.suffix == ".lock":
+            path.write_text("")
 
 
 def _takes_passwords(ssh: list[str], seconds: float) -> bool | None:
     """Logs in once more, where ssh tells with -v what else sshd would take. To ask without a login
-    would count as a refused one, and sshd shuts out an address after two of them. `None` where the
-    login doesn't end in that time, for which ssh has no limit of its own, or doesn't tell."""
+    would count towards those after which sshd shuts an address out (R_sshd_logins). `None` where
+    the login doesn't end in that time, for which ssh has no limit of its own, or doesn't tell."""
     asked = [*ssh, "-S", "none", "-v", "-T", "--", "vm", "true"]
     try:
         done = subprocess.run(
