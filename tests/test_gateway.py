@@ -390,6 +390,36 @@ def test_a_refused_login_is_not_tried_again_at_once(host: Host) -> None:
     assert host.logins() == 2
 
 
+def test_a_refused_login_counts_for_each_connection_to_the_vm(host: Host) -> None:
+    """The ninth command needs a second connection, but the VM's sshd counts by address."""
+    host.logins_do("sleep 3")
+    (host.folder / "authorized").write_text("")
+    asked = [host.popen(f"run {WEB} id") for _ in range(9)]
+    for each in asked:
+        output, _ = each.communicate(timeout=30)
+        assert json.loads(output)["error"] == "VM_REFUSED_LOGIN"
+    assert host.logins() == 1
+
+
+def test_a_login_that_stalls_holds_up_no_connection_that_is_up(host: Host) -> None:
+    held = [host.popen(f"run {WEB} echo up; sleep 60") for _ in range(8)]
+    for each in held:
+        assert each.stdout is not None
+        assert each.stdout.readline() == b'{"ok": true}\n'
+        assert each.stdout.readline() == b"up\n"
+    host.logins_do("exec sleep 60")
+    ninth = host.popen(f"run {WEB} id")
+    while host.logins() < 2:
+        time.sleep(0.05)
+    output, _ = host.popen(f"port {WEB} 1").communicate(timeout=30)
+    assert output == b'{"ok": true}\n'
+    assert ninth.poll() is None
+    for each in [*held, ninth]:
+        assert each.stdout is not None
+        each.stdout.close()
+        each.wait(timeout=10)
+
+
 def test_a_login_that_ends_without_a_word_counts_as_refused(host: Host) -> None:
     """As one does while the VM boots."""
     host.logins_do("exit 255")
